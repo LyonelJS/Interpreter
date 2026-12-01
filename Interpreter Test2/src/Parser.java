@@ -255,17 +255,7 @@ public class Parser {
         // Expect and consume IF.
         expect(TokenType.IF, "Expected 'if'");
 
-        // The if condition is the expression beside the 'if'
         ASTNode condition = expression();
-        // If there is a token 'in' create a list expression
-        if (curr.type == TokenType.IN) {
-            Token inToken = curr; // Save the 'in' token.
-            advance(); // Consume the 'in' token.
-            // Parse the expression representing the list.
-            ASTNode listExpression = expression();
-            // Create a binary operation node.
-            condition = new BinaryOpNode(condition, inToken, listExpression);
-        }
         // Newline and indent for the syntax and enter scope
         expect(TokenType.NEWLINE, "Expected newline after if condition");
         expect(TokenType.INDENT, "Expected indent after if condition");
@@ -553,11 +543,12 @@ public class Parser {
         return node;
     }
 
-    // comparison and term (GREATER or GREATER_EQUAL or LESS or LESS_EQUAL)
+    // comparison and term (relational ops and membership 'in')
     private ASTNode comparison() {
         ASTNode node = term();
         while (curr.type == TokenType.GREATER || curr.type == TokenType.GREATER_EQUAL ||
-                curr.type == TokenType.LESS || curr.type == TokenType.LESS_EQUAL) {
+                curr.type == TokenType.LESS || curr.type == TokenType.LESS_EQUAL ||
+                curr.type == TokenType.IN) {
             Token op = curr;
             advance();
             ASTNode right = term();

@@ -27,6 +27,9 @@ public class Main extends JFrame {
     // Reference to the currently running interpreter thread.
     private Thread currentThread = null;
 
+    /** When true, built-ins such as input() read from System.in instead of the GUI console. */
+    public static boolean headless = false;
+
     public Main() {
         setTitle("Code Interpreter - Dark Theme");
         setSize(1200, 800);
@@ -411,8 +414,6 @@ public class Main extends JFrame {
                 // Create a fresh interpreter instance for this run.
                 Interpreter interpreter = new Interpreter();
 
-                // Interpretation.
-                System.out.println("\nInterpreting...\nResult: ");
                 interpreter.evaluate(ast);
 
                 System.out.flush();

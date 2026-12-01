@@ -332,8 +332,10 @@ public class Interpreter {
         if (op.equals("not")) {
             return !isTruthy(operand);
         }
-        // Assume numeric unary operators.
-        double val = (Double) operand;
+        if (!(operand instanceof Number)) {
+            throw runtimeError(node, "Unary operator '" + op + "' requires a number.");
+        }
+        double val = ((Number) operand).doubleValue();
         switch (op) {
             case "+": return +val;
             case "-": return -val;
