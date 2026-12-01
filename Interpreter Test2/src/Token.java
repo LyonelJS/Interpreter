@@ -27,6 +27,6 @@ public class Token {
         if (indentLevel >= 0) {
             return "Token(" + type + ", '" + value + "', line=" + line + "', indent=" + indentLevel + ")";
         }
-        return "Token(" + type + ", '" + value + "', line=" + line +  "')";
+        return "Token(" + type + ", '" + value + "', line=" + line + ")";
     }
 }

@@ -5,7 +5,7 @@ import java.util.List;
 public class ClassValue {
     public final String name;
     private final Map<String, Function> methods = new HashMap<>();
-    public final Map<String, Object> fields = new HashMap<>(); // Public for instance initialization.
+    public final Map<String, Object> fields = new HashMap<>();
 
     public ClassValue(String name) {
         this.name = name;
@@ -21,7 +21,6 @@ public class ClassValue {
 
     public Instance instantiate(List<Object> arguments, Interpreter interpreter) {
         Instance instance = new Instance(this);
-        // Require an initializer to assign the class attributes
         Function initializer = methods.get("init");
         if (!arguments.isEmpty() && initializer == null) {
             throw new RuntimeException("Constructor arguments provided, but no initializer ('init') defined for class: " + name);

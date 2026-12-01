@@ -1,7 +1,6 @@
 import java.util.List;
 
 abstract class ASTNode {
-    // Field to track the line number.
     public int line = -1;
 }
 
@@ -86,7 +85,6 @@ class FunctionCallNode extends ASTNode {
     }
 }
 
-// For string literals.
 class StringNode extends ASTNode {
     Token token;
     public StringNode(Token token) {
@@ -95,11 +93,10 @@ class StringNode extends ASTNode {
     }
 }
 
-// For if-statements with optional else-branches.
 class IfNode extends ASTNode {
     ASTNode condition;
     ASTNode thenBranch;
-    ASTNode elseBranch; // May be null if no else clause exists.
+    ASTNode elseBranch;
     public IfNode(ASTNode condition, ASTNode thenBranch, ASTNode elseBranch) {
         this.condition = condition;
         this.thenBranch = thenBranch;
@@ -147,9 +144,9 @@ class ObjectCreationNode extends ASTNode {
 }
 
 class MethodCallNode extends ASTNode {
-    public ASTNode target;         // The object on which the method is called.
-    public Token methodName;       // The token representing the method name.
-    public List<ASTNode> arguments; // The list of arguments passed to the method.
+    public ASTNode target;
+    public Token methodName;
+    public List<ASTNode> arguments;
     public MethodCallNode(ASTNode target, Token methodName, List<ASTNode> arguments) {
         this.target = target;
         this.methodName = methodName;

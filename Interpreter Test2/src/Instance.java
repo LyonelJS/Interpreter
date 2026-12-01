@@ -5,7 +5,6 @@ public class Instance {
     public Instance(ClassValue klass) {
         this.klass = klass;
         this.fields = new Environment(null);
-        // Initialize fields with class default values.
         for (String key : klass.fields.keySet()) {
             fields.define(key, klass.fields.get(key));
         }

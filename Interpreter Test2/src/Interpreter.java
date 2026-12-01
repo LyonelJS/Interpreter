@@ -6,22 +6,26 @@ public class Interpreter {
     Environment globals;
     Environment environment;
 
-    // Constructor: initialize global environment and add built-in functions.
     public Interpreter() {
         globals = new Environment(null);
-        // Add built-in functions to the global environment.
         globals.define("range", new RangeFunction());
         globals.define("input", new InputFunction());
         globals.define("int", new IntFunction());
         globals.define("float", new FloatFunction());
         environment = globals;
     }
-    // Helper function to show errors
     private RuntimeException runtimeError(ASTNode node, String message) {
         return new RuntimeException("Runtime error at line " + node.line + ": " + message);
     }
-    // Start of interpreting the ASTNodes from the parsing process, checks each ASTNode type
+
+    private void ensureRunning() {
+        if (Thread.currentThread().isInterrupted()) {
+            throw new ExecutionCancelled();
+        }
+    }
+
     public Object evaluate(ASTNode node) {
+        ensureRunning();
         if (node instanceof NumberNode) return evaluateNumber((NumberNode) node);
         if (node instanceof StringNode) return evaluateString((StringNode) node);
         if (node instanceof BooleanNode) return evaluateBoolean((BooleanNode) node);
@@ -49,8 +53,6 @@ public class Interpreter {
         throw new RuntimeException("Unknown AST node type: " + node.getClass().getName());
     }
 
-    // Helper method to return a formatted string for a value
-    // For numbers, if the value is mathematically an integer, it omits the trailing .0
     private String formatValue(Object value) {
         if (value instanceof Double) {
             double d = (Double) value;
@@ -73,7 +75,6 @@ public class Interpreter {
         }
         return String.valueOf(value);
     }
-    // Evaluate the tree for the List
     private Object evaluateList(ListNode node) {
         List<Object> list = new ArrayList<>();
         for (ASTNode element : node.getElements()) {
@@ -81,7 +82,6 @@ public class Interpreter {
         }
         return list;
     }
-    // Evaluate the indexing of lists
     private Object evaluateIndex(IndexNode node) {
         Object base = evaluate(node.getBase());
         Object index = evaluate(node.getIndex());
@@ -101,7 +101,6 @@ public class Interpreter {
         }
         return list.get(idx);
     }
-    // Evaluate slicing of list
     private Object evaluateSlice(SliceNode node) {
         Object baseObj = evaluate(node.getTarget());
         if (!(baseObj instanceof List)) {
@@ -110,7 +109,6 @@ public class Interpreter {
         List<Object> list = (List<Object>) baseObj;
         int size = list.size();
 
-        // Evaluate start, if missing, default to start is 0.
         int start = 0;
         if (node.getStart() != null) {
             Object startVal = evaluate(node.getStart());
@@ -120,7 +118,6 @@ public class Interpreter {
             start = ((Number) startVal).intValue();
         }
 
-        // Evaluate end, if missing, default to the list size.
         int end = size;
         if (node.getEnd() != null) {
             Object endVal = evaluate(node.getEnd());
@@ -130,7 +127,6 @@ public class Interpreter {
             end = ((Number) endVal).intValue();
         }
 
-        // Evaluate step, if missing, default step is 1.
         int step = 1;
         if (node.getStep() != null) {
             Object stepVal = evaluate(node.getStep());
@@ -143,11 +139,9 @@ public class Interpreter {
             }
         }
 
-        // Evaluates negative indices.
         if (start < 0) start = size + start;
         if (end < 0) end = size + end;
 
-        // Clamp indices to valid range.
         if (start < 0) start = 0;
         if (end > size) end = size;
 
@@ -156,7 +150,7 @@ public class Interpreter {
             for (int i = start; i < end; i += step) {
                 result.add(list.get(i));
             }
-        } else { // For negative step, iterate in reverse.
+        } else {
             for (int i = start; i > end; i += step) {
                 result.add(list.get(i));
             }
@@ -164,33 +158,27 @@ public class Interpreter {
         return result;
     }
 
-    // Modified evaluateIndexAssignment to support both list index assignments and field assignments.
     private Object evaluateIndexAssignment(IndexAssignmentNode node) {
         ASTNode targetExpr = node.getTarget();
         if (targetExpr instanceof IndexNode) {
             IndexNode indexNode = (IndexNode) targetExpr;
-            // Evaluate the base expression
             Object base = evaluate(indexNode.getBase());
             if (!(base instanceof List)) {
                 throw runtimeError(node, "Index assignment target must be a list.");
             }
             List<Object> list = (List<Object>) base;
-            // Evaluate the index expression.
             Object indexVal = evaluate(indexNode.getIndex());
-            if (!(indexVal instanceof Number)) { // Accept any Number type.
+            if (!(indexVal instanceof Number)) {
                 throw runtimeError(node, "List index must be a number.");
             }
             int idx = ((Number) indexVal).intValue();
             if (idx < 0 || idx >= list.size()) {
                 throw runtimeError(node, "List index out of bounds: " + idx);
             }
-            // Evaluate the right-hand side (value to assign).
             Object value = evaluate(node.getValue());
-            // Perform the assignment.
             list.set(idx, value);
             return value;
         } else if (targetExpr instanceof FieldAccessNode) {
-            // Compound assignment on a field access.
             FieldAccessNode fieldAccess = (FieldAccessNode) targetExpr;
             Object instanceObj = evaluate(fieldAccess.target);
             if (!(instanceObj instanceof Instance)) {
@@ -205,7 +193,6 @@ public class Interpreter {
         }
     }
 
-    // Handle explicit field assignment AST nodes.
     private Object evaluateFieldAssignment(FieldAssignmentNode node) {
         Object targetObj = evaluate(node.target);
         if (!(targetObj instanceof Instance)) {
@@ -217,7 +204,6 @@ public class Interpreter {
         return value;
     }
 
-    // Evaluates Number Nodes
     private Object evaluateNumber(NumberNode node) {
         double value = Double.parseDouble(node.token.value);
         if (value == (int) value) {
@@ -225,32 +211,25 @@ public class Interpreter {
         }
         return value;
     }
-    // Evaluates Strings
     private Object evaluateString(StringNode node) {
         return node.token.value;
     }
 
-    // Evaluate a boolean literal.
     private Object evaluateBoolean(BooleanNode node) {
         return Boolean.parseBoolean(node.token.value);
     }
-    // Evaluates identifiers (variables)
     private Object evaluateIdentifier(IdentifierNode node) {
-        // If inside a method, check instance attributes first.
         if (environment.exists("this")) {
             Object thisVal = environment.get("this", node.line);
             if (thisVal instanceof Instance) {
                 Instance instance = (Instance) thisVal;
-                // Check if the instance has a field with the given name.
                 if (instance.hasField(node.identifier.value)) {
                     return instance.get(node.identifier.value);
                 }
             }
         }
-        // Otherwise, go back to check the scope before in the environment lookup.
         return environment.get(node.identifier.value, node.line);
     }
-    // Evaluates equals
     private boolean isEqual(Object a, Object b) {
         if (a == null && b == null) return true;
         if (a == null || b == null) return false;
@@ -260,13 +239,11 @@ public class Interpreter {
         return a.equals(b);
     }
 
-    // Evaluates Binary Operations
     private Object evaluateBinaryOp(BinaryOpNode node) {
         Object left = evaluate(node.left);
         Object right = evaluate(node.right);
         String op = node.op.value;
 
-        // Equality operators
         if (op.equals("==")) {
             return isEqual(left, right);
         }
@@ -274,7 +251,6 @@ public class Interpreter {
             return !isEqual(left, right);
         }
 
-        // Membership test: if x in list.
         if (op.equals("in")) {
             if (!(right instanceof List)) {
                 throw runtimeError(node, "Operator 'in' expects a list as the right operand.");
@@ -283,7 +259,6 @@ public class Interpreter {
             return list.contains(left);
         }
 
-        // Logical operators and, or.
         if (op.equals("and")) {
             return isTruthy(left) && isTruthy(right);
         }
@@ -291,7 +266,6 @@ public class Interpreter {
             return isTruthy(left) || isTruthy(right);
         }
 
-        // String concatenation when one operand is a string.
         if (left instanceof String || right instanceof String) {
             if (op.equals("+")) {
                 return formatValue(left) + formatValue(right);
@@ -300,7 +274,6 @@ public class Interpreter {
             }
         }
 
-        // Numeric operations.
         if (left instanceof Number && right instanceof Number) {
             double l = ((Number) left).doubleValue();
             double r = ((Number) right).doubleValue();
@@ -325,7 +298,6 @@ public class Interpreter {
         throw runtimeError(node, "Unsupported operands for operator '" + op + "': " +
                 left.getClass().getSimpleName() + " and " + right.getClass().getSimpleName());
     }
-    // Evaluates Unary Operations
     private Object evaluateUnaryOp(UnaryOpNode node) {
         Object operand = evaluate(node.operand);
         String op = node.op.value;
@@ -343,7 +315,6 @@ public class Interpreter {
                 throw runtimeError(node, "Unknown unary operator: " + op);
         }
     }
-    // Evaluates assignments (For example variable assignment or attribute assignments)
     private Object evaluateAssignment(AssignmentNode node) {
         Object value = evaluate(node.value);
         if (environment.containsLocally(node.identifier.value)) {
@@ -361,18 +332,15 @@ public class Interpreter {
         return value;
     }
 
-    // Evaluate prints
     private Object evaluatePrint(PrintNode node) {
         Object value = evaluate(node.expression);
         System.out.println(formatValue(value));
         return null;
     }
-    // Evaluates return (from function)
     private Object evaluateReturn(ReturnNode node) {
         Object value = evaluate(node.expression);
         throw new Return(value);
     }
-    // Evaluates block nodes
     private Object evaluateBlock(BlockNode node) {
         Object result = null;
         Environment previous = environment;
@@ -384,7 +352,6 @@ public class Interpreter {
         return result;
     }
 
-    // Helper method: evaluates a block using an existing environment (without creating a new one).
     private Object evaluateBlockNoNewEnv(BlockNode node, Environment env) {
         Object result = null;
         Environment previous = environment;
@@ -396,25 +363,24 @@ public class Interpreter {
         return result;
     }
 
-    // Handle else-if by recursively evaluating the else branch.
     private Object evaluateIf(IfNode node) {
         Object condition = evaluate(node.condition);
         if (isTruthy(condition)) {
             return evaluate(node.thenBranch);
         } else if (node.elseBranch != null) {
-            // The else branch might be an "else if" (represented as a nested IfNode) or a plain else
             return evaluate(node.elseBranch);
         }
         return null;
     }
 
-    // Evaluate a while loop.
     private Object evaluateWhile(WhileNode node) {
         Object result = null;
         while (isTruthy(evaluate(node.condition))) {
+            ensureRunning();
             if (node.body instanceof BlockNode) {
                 BlockNode block = (BlockNode) node.body;
                 for (ASTNode statement : block.statements) {
+                    ensureRunning();
                     result = evaluate(statement);
                 }
             } else {
@@ -424,9 +390,7 @@ public class Interpreter {
         return result;
     }
 
-    // Evaluate a for loop (numeric variant: for i = 1,3)
     private Object evaluateFor(ForNode node) {
-        // Evaluate the start and end expressions
         Object startObj = evaluate(node.start);
         Object endObj = evaluate(node.end);
         if (!(startObj instanceof Number) || !(endObj instanceof Number)) {
@@ -436,20 +400,18 @@ public class Interpreter {
         Number endVal = (Number) endObj;
         Object result = null;
 
-        // Ensure the loop variable is defined in the current environment
         if (!environment.containsLocally(node.loopVar.value)) {
             environment.define(node.loopVar.value, startVal);
         }
 
-        // Iterate from the start value to the end value
         for (int i = (int) startVal; i <= (int) endVal; i++) {
+            ensureRunning();
             environment.assign(node.loopVar.value, (double) i);
             result = evaluate(node.body);
         }
         return result;
     }
 
-    // Evaluate a for-each loop (for i in x)
     private Object evaluateForEach(ForEachNode node) {
         Object iterable = evaluate(node.getListExpr());
         if (!(iterable instanceof List)) {
@@ -457,13 +419,11 @@ public class Interpreter {
         }
         List<?> list = (List<?>) iterable;
         Object result = null;
-        // Create a persistent loop environment that will persist across iterations.
         Environment loopEnv = new Environment(environment);
-        // Define the loop variable in the loop environment.
         loopEnv.define(node.getLoopVar().value, null);
         for (Object element : list) {
+            ensureRunning();
             loopEnv.assign(node.getLoopVar().value, element);
-            // Evaluate the loop body in the persistent loop environment.
             if (node.getBody() instanceof BlockNode) {
                 result = evaluateBlockNoNewEnv((BlockNode) node.getBody(), loopEnv);
             } else {
@@ -475,14 +435,12 @@ public class Interpreter {
         }
         return result;
     }
-    // Evaluates function definitions
     private Object evaluateFunctionDefinition(FunctionDefinitionNode node) {
         Function function = new Function(node, environment);
         environment.define(node.name.value, function);
         return function;
     }
 
-    // Evaluates function calls
     private Object evaluateFunctionCall(FunctionCallNode node) {
         Object callee = environment.get(node.name.value);
         List<Object> arguments = new ArrayList<>();
@@ -507,7 +465,6 @@ public class Interpreter {
             throw runtimeError(node, "Attempted to call a non-function: " + node.name.value);
         }
     }
-    // Evaluates class definitions
     private Object evaluateClassDefinition(ClassDefinitionNode node) {
         ClassValue classValue = new ClassValue(node.name.value);
         for (ASTNode member : node.members) {
@@ -522,7 +479,6 @@ public class Interpreter {
         environment.define(node.name.value, classValue);
         return classValue;
     }
-    // Evaluates object creations
     private Object evaluateObjectCreation(ObjectCreationNode node) {
         Object classObj = environment.get(node.className.value);
         if (!(classObj instanceof ClassValue)) {
@@ -533,7 +489,6 @@ public class Interpreter {
         for (ASTNode arg : node.arguments) {
             arguments.add(evaluate(arg));
         }
-        // Get the initializer method (if any)
         Function initMethod = classValue.findMethod("init");
         if (initMethod == null && !arguments.isEmpty()) {
             throw runtimeError(node, "Constructor arguments provided, but no initializer ('init') defined for class: " + classValue.name);
@@ -547,10 +502,8 @@ public class Interpreter {
         return classValue.instantiate(arguments, this);
     }
 
-    // Evaluate method calls
     private Object evaluateMethodCall(MethodCallNode node) {
         Object target = evaluate(node.target);
-        // Check if the target is a list and the method is a built-in list method.
         if (target instanceof List) {
             String methodName = node.methodName.value;
             List<Object> list = (List<Object>) target;
@@ -570,25 +523,22 @@ public class Interpreter {
                 }
                 return list.removeLast();
             } else if (methodName.equals("remove")) {
-                // remove(item): removes the first occurrence of item.
                 if (node.arguments.size() != 1) {
                     throw runtimeError(node, "remove() expects one argument.");
                 }
                 Object arg = evaluate(node.arguments.getFirst());
-                boolean removed = list.remove(arg); // removes first occurrence if found.
+                boolean removed = list.remove(arg);
                 if (!removed) {
                     throw runtimeError(node, "remove() did not find the element to remove: " + arg);
                 }
                 return null;
             } else if (methodName.equals("size")) {
-                // size() returns the number of elements in the list.
                 if (!node.arguments.isEmpty()) {
                     throw runtimeError(node, "size() expects no arguments.");
                 }
                 return (double) list.size();
             }
         }
-        // Otherwise, handle it as a normal instance method call.
         if (!(target instanceof Instance)) {
             throw runtimeError(node, "Attempted to call method on non-instance.");
         }
@@ -607,7 +557,6 @@ public class Interpreter {
             return r.value;
         }
     }
-    // Evaluate booleans
     private boolean isTruthy(Object value) {
         if (value == null) return false;
         if (value instanceof Boolean) return (Boolean) value;

@@ -61,7 +61,7 @@ Data structures: `ArrayList` for tokens and lists; `HashMap` for symbols and fie
 
 **Procedure:** `java -cp out/production/Interpreter\ Test2 RunTests` from `Interpreter Test2`.
 
-**Result:** 5/5 tests pass (lists, loops, membership, accumulator, grocery). GUI manual run matches sample outputs for non-interactive scripts.
+**Result:** 6/6 automated tests pass (lists, loops, membership, accumulator, grocery, strings). GUI manual run matches sample outputs for non-interactive scripts. Cooperative **Stop** tested via `manual_long_loop.dsl`.
 
 **Limitations:** No bytecode/compiler backend; error recovery is fail-fast; `input()` in GUI requires user typing in console pane.
 

@@ -8,10 +8,6 @@ import java.util.ArrayList;
 import java.util.List;
 import java.util.stream.Stream;
 
-/**
- * Runs all .dsl programs in the examples/ directory and compares stdout to .expected files.
- * Optional .stdin file provides scripted input for programs that call input().
- */
 public class RunTests {
     private static Path resolveExamplesDir() {
         Path cwd = Path.of(System.getProperty("user.dir")).toAbsolutePath().normalize();
@@ -38,7 +34,10 @@ public class RunTests {
         }
         List<Result> results = new ArrayList<>();
         try (Stream<Path> paths = Files.list(EXAMPLES)) {
-            paths.filter(p -> p.toString().endsWith(".dsl")).sorted().forEach(p -> results.add(runOne(p)));
+            paths.filter(p -> p.toString().endsWith(".dsl"))
+                    .filter(p -> !p.getFileName().toString().startsWith("manual_"))
+                    .sorted()
+                    .forEach(p -> results.add(runOne(p)));
         }
         int passed = 0;
         for (Result r : results) {

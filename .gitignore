@@ -1,0 +1,19 @@
+# Build output
+Interpreter Test2/out/
+**/*.class
+
+# IDE
+.idea/
+*.iml
+.vscode/
+
+# OS
+Thumbs.db
+.DS_Store
+
+# Local JDK bundle (if present)
+oracleJdk-*/
+
+# Logs / temp
+*.log
+*.tmp

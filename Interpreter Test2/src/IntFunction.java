@@ -18,7 +18,7 @@ public class IntFunction implements Callable {
         } else if (value instanceof Double) {
             return ((Double) value).intValue();
         } else if (value instanceof Integer) {
-            return value; // Already an int
+            return value;
         } else {
             throw new RuntimeException("Cannot convert " + value + " to int.");
         }

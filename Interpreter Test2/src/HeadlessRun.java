@@ -2,10 +2,6 @@ import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.List;
 
-/**
- * Runs DSL programs without the Swing GUI (for tests and CLI use).
- * Usage: java HeadlessRun <path-to-source>
- */
 public class HeadlessRun {
     public static void runSource(String code) {
         Main.headless = true;

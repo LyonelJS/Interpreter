@@ -4,7 +4,7 @@ import java.nio.charset.StandardCharsets;
 import java.util.List;
 import javax.swing.SwingUtilities;
 
-public class InputFunction implements Callable { // Class for input function
+public class InputFunction implements Callable {
     private static java.io.InputStream trackedIn;
     private static BufferedReader stdinReader;
 
@@ -31,27 +31,23 @@ public class InputFunction implements Callable { // Class for input function
         }
         try {
             SwingUtilities.invokeAndWait(() -> {
-                // Temporarily allow editing.
                 Main.consoleArea.setEditable(true);
-                // Append the prompt with a trailing space synchronously.
                 Main.consoleArea.append(prompt + " ");
-                // Set inputStart to mark where user input begins.
                 Main.inputStart = Main.consoleArea.getDocument().getLength();
             });
         } catch (Exception e) {
             throw new RuntimeException("Failed to update prompt", e);
         }
-        // Wait for the user to press Enter.
         synchronized (Main.inputLock) {
             try {
                 Main.inputLock.wait();
             } catch (InterruptedException e) {
-                throw new RuntimeException("Input interrupted", e);
+                Thread.currentThread().interrupt();
+                throw new ExecutionCancelled();
             }
         }
         String consoleText = Main.consoleArea.getText();
         String userInput = consoleText.substring(Main.inputStart).trim();
-        // Disable editing again.
         SwingUtilities.invokeLater(() -> Main.consoleArea.setEditable(false));
         return userInput;
     }

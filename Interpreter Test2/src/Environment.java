@@ -24,7 +24,7 @@ public class Environment {
     }
 
     public Object get(String name) {
-        return get(name, -1); // or choose to not use it at all.
+        return get(name, -1);
     }
 
     public boolean exists(String name) {

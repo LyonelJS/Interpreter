@@ -8,11 +8,10 @@ public class Lexer {
     String input;
     int pos;
     char curr;
-    int line = 1; // Track the current line number
+    int line = 1;
     Stack<Integer> indentStack = new Stack<>();
-    int listNesting = 0; // Track list nesting
+    int listNesting = 0;
 
-    // Hashmap for all the keywords
     private static final Map<String, TokenType> KEYWORDS = new HashMap<>();
     static {
         KEYWORDS.put("print", TokenType.PRINT);
@@ -31,15 +30,13 @@ public class Lexer {
         KEYWORDS.put("while", TokenType.WHILE);
         KEYWORDS.put("in", TokenType.IN);
     }
-    // Lexer constructor which accepts the input string as argument
     public Lexer(String input) {
         this.input = input;
-        this.pos = 0; // Pos starts with 0
+        this.pos = 0;
         this.curr = input.length() > 0 ? input.charAt(pos) : '\0';
-        indentStack.push(0); // Start with indent level 0
+        indentStack.push(0);
     }
 
-    // Advances the current position and updates the line counter when a newline is encountered.
     public void advance() {
         if (curr == '\n') {
             line++;
@@ -54,7 +51,6 @@ public class Lexer {
         }
     }
 
-    // Handles indentation by comparing the number of leading spaces/tabs.
     private void handleIndentation(List<Token> tokens) {
         int spaces = 0;
         while (curr == ' ' || curr == '\t') {
@@ -62,7 +58,7 @@ public class Lexer {
             advance();
         }
         if (curr == '\n' || curr == '\0') {
-            return; // Ignore blank lines
+            return;
         }
         int prevIndent = indentStack.peek();
         if (spaces > prevIndent) {
@@ -75,7 +71,6 @@ public class Lexer {
             }
         }
     }
-    // Tokenizes the number in the input
     public Token number() {
         StringBuilder result = new StringBuilder();
         while (Character.isDigit(curr) || curr == '.') {
@@ -84,16 +79,13 @@ public class Lexer {
         }
         return new Token(TokenType.NUMBER, result.toString(), line);
     }
-    // tokenizes words or letters that is not in keywords from the input as identifiers
     public Token identifier() {
-        // Builds the words from letters (moves to new word when space is found)
         StringBuilder result = new StringBuilder();
         while (Character.isLetterOrDigit(curr)) {
             result.append(curr);
             advance();
         }
         String word = result.toString();
-        // Check for "else if" by looking ahead after "else"
         if (word.equals("else")) {
             int savedPos = pos;
             char savedCurr = curr;
@@ -122,30 +114,42 @@ public class Lexer {
         TokenType type = KEYWORDS.getOrDefault(word, TokenType.IDENTIFIER);
         return new Token(type, word, line);
     }
-    // Tokenizes string by looking for ""
     public Token string() {
         StringBuilder result = new StringBuilder();
-        advance(); // Skip opening quote
+        advance();
         while (curr != '"' && curr != '\0') {
+            if (curr == '\\') {
+                advance();
+                if (curr == '\0') {
+                    throw new RuntimeException("Error at line " + line + ": Unterminated string literal");
+                }
+                switch (curr) {
+                    case '"' -> result.append('"');
+                    case '\\' -> result.append('\\');
+                    case 'n' -> result.append('\n');
+                    case 't' -> result.append('\t');
+                    default -> throw new RuntimeException(
+                            "Error at line " + line + ": Invalid escape \\'" + curr + "' in string");
+                }
+                advance();
+                continue;
+            }
             result.append(curr);
             advance();
         }
         if (curr == '"') {
-            advance(); // Skip closing quote
+            advance();
         }
         return new Token(TokenType.STRING, result.toString(), line);
     }
-    // Tokenizes comma
     public Token comma() {
         advance();
         return new Token(TokenType.COMMA, ",", line);
     }
-    // Tokenizes dot
     public Token dot() {
         advance();
         return new Token(TokenType.DOT, ".", line);
     }
-    // Tokenizes operators
     public Token operator() {
         switch (curr) {
             case '+':
@@ -211,11 +215,11 @@ public class Lexer {
                 }
                 return new Token(TokenType.NOT, "!", line);
             case '[':
-                listNesting++; // Entering a list
+                listNesting++;
                 advance();
                 return new Token(TokenType.LBRACKET, "[", line);
             case ']':
-                listNesting--; // Exiting a list
+                listNesting--;
                 advance();
                 return new Token(TokenType.RBRACKET, "]", line);
             case ':':
@@ -230,19 +234,15 @@ public class Lexer {
                 throw new RuntimeException("Error at line " + line + ": " + "Unexpected character: " + unknown);
         }
     }
-    // Checks the next character
     private char peek() {
         return pos + 1 < input.length() ? input.charAt(pos + 1) : '\0';
     }
 
-    // Start of the tokenization process
     public List<Token> tokenize() {
         List<Token> tokens = new ArrayList<>();
 
-        // Process any leading newlines before any code.
         while (curr == '\n') {
-            advance(); // This will increment the line counter.
-            // Add a NEWLINE token for each newline.
+            advance();
             tokens.add(new Token(TokenType.NEWLINE, "\\n", line));
         }
 
@@ -284,8 +284,7 @@ public class Lexer {
                 continue;
             }
             if (curr == '\n') {
-                advance(); // Consume the newline
-                // If inside a list, ignore newlines completely.
+                advance();
                 if (listNesting > 0) {
                     continue;
                 }
@@ -298,7 +297,6 @@ public class Lexer {
             throw new RuntimeException("Error at line " + line + ": " + "Unexpected character: " + curr);
         }
 
-        // Handle final dedents by popping any remaining indent levels.
         while (indentStack.peek() > 0) {
             int poppedIndent = indentStack.pop();
             tokens.add(new Token(TokenType.DEDENT, "DEDENT", line, poppedIndent));

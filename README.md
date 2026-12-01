@@ -23,9 +23,14 @@ On IntelliJ IDEA: open `Interpreter Test2`, mark `src` as sources, run `Main`.
 java -cp out/production/Interpreter\ Test2 Main
 ```
 
-1. Type or paste program in **Code Editor**
-2. Click **Run**
+1. Type or paste program in **Code Editor** (starts with a small sample program)
+2. Click **Run** or press **Ctrl+Enter**
 3. Output appears in **Console Output**; use the console for `input()` prompts (press Enter to submit)
+4. **Open** / **Save** (or **Ctrl+S**) for `.dsl` files; **Load example** dropdown loads files from `examples/`
+5. Status bar: file name, **Ln/Col** caret position, run status
+6. **Lex** (or **Ctrl+Shift+L**) prints tokens to the console (good for demos)
+7. **Copy output** / **Clear output** for the console
+8. Syntax highlighting in the code editor (keywords, strings, comments, numbers)
 
 ## Run (CLI, no GUI)
 
@@ -60,6 +65,7 @@ java -cp out/production/Interpreter\ Test2 RunTests
 | `src/RunTests.java` | Regression tests |
 | `examples/` | Sample programs from course handout |
 | `PROJECT_REPORT.md` | Short project report (draft) |
+| `PRESENTATION.md` | Slide outline + demo script for final presentation |
 
 ## Language features (summary)
 
@@ -70,6 +76,8 @@ java -cp out/production/Interpreter\ Test2 RunTests
 - Operators: arithmetic, comparisons, `and` / `or` / `not`, `in` (membership)
 - Built-ins: `input`, `int`, `float`, `range`
 - Comments: `//` line comments
+- String escapes: `\\`, `\"`, `\n`, `\t`
+- **Stop** in GUI interrupts long loops and blocked `input()`
 
 ## Acknowledgments
 

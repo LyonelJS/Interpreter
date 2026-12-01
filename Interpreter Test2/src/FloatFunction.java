@@ -18,7 +18,7 @@ public class FloatFunction implements Callable {
         } else if (value instanceof Integer) {
             return ((Integer) value).doubleValue();
         } else if (value instanceof Double) {
-            return value; // Already a float
+            return value;
         } else {
             throw new RuntimeException("Cannot convert " + value + " to float.");
         }
