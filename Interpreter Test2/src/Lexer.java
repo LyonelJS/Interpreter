@@ -31,9 +31,9 @@ public class Lexer {
         KEYWORDS.put("in", TokenType.IN);
     }
     public Lexer(String input) {
-        this.input = input;
+        this.input = input.replace("\r\n", "\n").replace("\r", "\n");
         this.pos = 0;
-        this.curr = input.length() > 0 ? input.charAt(pos) : '\0';
+        this.curr = this.input.length() > 0 ? this.input.charAt(pos) : '\0';
         indentStack.push(0);
     }
 
