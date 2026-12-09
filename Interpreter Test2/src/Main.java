@@ -146,11 +146,20 @@ public class Main extends JFrame {
                 new Color(251, 191, 36)
         ));
 
+        Autocomplete autocomplete = Autocomplete.attach(codeEditor, new Autocomplete.Theme(
+                new Color(8, 36, 59),
+                borderColor,
+                new Color(37, 99, 235),
+                foregroundLight,
+                new Color(147, 197, 253),
+                new Color(148, 163, 184)
+        ));
+
         codeEditor.setFocusTraversalKeysEnabled(false);
         codeEditor.addKeyListener(new KeyAdapter() {
             @Override
             public void keyPressed(KeyEvent e) {
-                if (e.getKeyCode() == KeyEvent.VK_TAB) {
+                if (!e.isConsumed() && !autocomplete.isPopupVisible() && e.getKeyCode() == KeyEvent.VK_TAB) {
                     try {
                         int pos = codeEditor.getCaretPosition();
                         codeEditor.getDocument().insertString(pos, "    ", null);
