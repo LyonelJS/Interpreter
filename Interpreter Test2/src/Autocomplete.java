@@ -38,12 +38,22 @@ public final class Autocomplete {
         STATEMENT_START,
         EXPRESSION,
         FOR_IN_EXPECTED,
+        FOR_COMMA_EXPECTED,
         AFTER_ELSE,
         AFTER_DECLARATION_NAME,
+        CONDITION_OP_EXPECTED,
+        CONDITION_CHAIN_OP,
+        ASSIGN_OP_EXPECTED,
         AFTER_DOT
     }
 
-    private record RawToken(String text, int start, int end, boolean isWord) {}
+    private enum TokenKind { WORD, NUMBER, STRING, OP, NEWLINE }
+
+    private record RawToken(String text, int start, int end, TokenKind kind) {
+        boolean isWord() {
+            return kind == TokenKind.WORD;
+        }
+    }
 
     private static final List<String> KEYWORDS = List.of(
             "print", "if", "else", "else if", "elseif", "def", "function", "class",
@@ -69,11 +79,16 @@ public final class Autocomplete {
             "append", "pop", "remove", "size"
     );
 
+    private static final Set<Character> OPERATOR_CHARS = Set.of(
+            '=', '!', '<', '>', '+', '-', '*', '/', '%', ','
+    );
+
     private static final int MAX_SUGGESTIONS = 10;
     private static final int MAX_VISIBLE_ROWS = 8;
 
     private final JTextPane editor;
     private final Theme theme;
+    private final GrammarModel grammar;
     private final DefaultListModel<Suggestion> listModel = new DefaultListModel<>();
     private final JList<Suggestion> suggestionList = new JList<>(listModel);
     private final JScrollPane scrollPane;
@@ -86,9 +101,10 @@ public final class Autocomplete {
     private String activePrefix = "";
     private boolean applyingCompletion = false;
 
-    private Autocomplete(JTextPane editor, Theme theme) {
+    private Autocomplete(JTextPane editor, Theme theme, GrammarModel grammar) {
         this.editor = editor;
         this.theme = theme;
+        this.grammar = grammar != null ? grammar : GrammarModel.getDefault();
 
         suggestionList.setSelectionMode(ListSelectionModel.SINGLE_SELECTION);
         suggestionList.setBackground(theme.background());
@@ -112,7 +128,11 @@ public final class Autocomplete {
     }
 
     public static Autocomplete attach(JTextPane editor, Theme theme) {
-        return new Autocomplete(editor, theme);
+        return attach(editor, theme, GrammarModel.getDefault());
+    }
+
+    public static Autocomplete attach(JTextPane editor, Theme theme, GrammarModel grammar) {
+        return new Autocomplete(editor, theme, grammar);
     }
 
     public boolean isPopupVisible() {
@@ -227,7 +247,8 @@ public final class Autocomplete {
                 try {
                     String span = editor.getDocument().getText(activeReplaceStart, dot - activeReplaceStart);
                     for (int i = 0; i < span.length(); i++) {
-                        if (!isIdentPart(span.charAt(i))) {
+                        char sc = span.charAt(i);
+                        if (!isIdentPart(sc) && !OPERATOR_CHARS.contains(sc)) {
                             hidePopup();
                             return;
                         }
@@ -310,7 +331,7 @@ public final class Autocomplete {
         }
         String text = editor.getText();
         int caret = Math.min(editor.getCaretPosition(), text.length());
-        CompletionResult result = suggest(text, caret, manualTrigger);
+        CompletionResult result = suggest(text, caret, manualTrigger, grammar);
 
         if (result.suggestions().isEmpty()) {
             hidePopup();
@@ -420,11 +441,21 @@ public final class Autocomplete {
 
     /**
      * Pure prediction engine: computes ranked autocomplete and next-word suggestions
-     * for {@code text} at {@code caretPos}.
+     * for {@code text} at {@code caretPos} using the default {@link GrammarModel}.
      */
     public static CompletionResult suggest(String text, int caretPos, boolean manualTrigger) {
+        return suggest(text, caretPos, manualTrigger, GrammarModel.getDefault());
+    }
+
+    /**
+     * Pure prediction engine using a specific {@link GrammarModel}.
+     */
+    public static CompletionResult suggest(String text, int caretPos, boolean manualTrigger, GrammarModel grammar) {
         if (text == null) {
             text = "";
+        }
+        if (grammar == null) {
+            grammar = GrammarModel.getDefault();
         }
         caretPos = Math.max(0, Math.min(caretPos, text.length()));
 
@@ -436,14 +467,26 @@ public final class Autocomplete {
         while (wordStart > 0 && isIdentPart(text.charAt(wordStart - 1))) {
             wordStart--;
         }
+        boolean isOpPrefix = false;
+        if (wordStart == caretPos && caretPos > 0 && OPERATOR_CHARS.contains(text.charAt(caretPos - 1))) {
+            int opStart = caretPos - 1;
+            if (opStart > 0 && OPERATOR_CHARS.contains(text.charAt(opStart - 1))) {
+                String two = text.substring(opStart - 1, caretPos);
+                if (isKnownOperatorPrefix(two, grammar)) {
+                    opStart--;
+                }
+            }
+            wordStart = opStart;
+            isOpPrefix = true;
+        }
         String prefix = text.substring(wordStart, caretPos);
 
         // Don't offer completions when typing a numeric literal.
-        if (!prefix.isEmpty() && Character.isDigit(prefix.charAt(0))) {
+        if (!isOpPrefix && !prefix.isEmpty() && Character.isDigit(prefix.charAt(0))) {
             return new CompletionResult(caretPos, caretPos, "", false, List.of());
         }
 
-        boolean afterDot = wordStart > 0 && text.charAt(wordStart - 1) == '.';
+        boolean afterDot = !isOpPrefix && wordStart > 0 && text.charAt(wordStart - 1) == '.';
         if (afterDot && wordStart >= 2 && Character.isDigit(text.charAt(wordStart - 2))) {
             // Looks like a decimal number such as "3.14", not member access.
             int beforeDot = wordStart - 2;
@@ -455,13 +498,24 @@ public final class Autocomplete {
             }
         }
 
-        ContextKind earlyContext = detectContext(text, wordStart, afterDot);
-        if (!manualTrigger && prefix.isEmpty() && !afterDot && earlyContext != ContextKind.FOR_IN_EXPECTED) {
+        ContextKind context = detectContext(text, wordStart, afterDot, grammar);
+        boolean trailingSpace = wordStart > 0 && (text.charAt(wordStart - 1) == ' ' || text.charAt(wordStart - 1) == '\t');
+        boolean autoTriggerOnEmpty = afterDot
+                || context == ContextKind.FOR_IN_EXPECTED
+                || context == ContextKind.FOR_COMMA_EXPECTED
+                || (trailingSpace && (context == ContextKind.CONDITION_OP_EXPECTED
+                        || context == ContextKind.ASSIGN_OP_EXPECTED));
+
+        if (!manualTrigger && prefix.isEmpty() && !autoTriggerOnEmpty) {
             return new CompletionResult(wordStart, caretPos, "", false, List.of());
         }
 
+        // If the user typed '=' in an assignment context (x =), '=' is already complete.
+        if (!manualTrigger && isOpPrefix && context == ContextKind.ASSIGN_OP_EXPECTED && "=".equals(prefix)) {
+            return new CompletionResult(wordStart, caretPos, prefix, false, List.of());
+        }
+
         Analysis analysis = analyzeDocument(text, wordStart, caretPos);
-        ContextKind context = earlyContext;
 
         if (!manualTrigger && context == ContextKind.AFTER_DECLARATION_NAME && !analysis.insideClass) {
             // Avoid interrupting the user while typing a brand-new function/class name.
@@ -492,62 +546,64 @@ public final class Autocomplete {
                 }
             }
         } else {
-            if (context == ContextKind.FOR_IN_EXPECTED) {
-                addCandidate(pool, "in", "next", 700);
-            }
-            if (context == ContextKind.AFTER_ELSE) {
-                addCandidate(pool, "if", "next", 700);
-            }
-            if (context == ContextKind.AFTER_DECLARATION_NAME && analysis.insideClass) {
-                addCandidate(pool, "init", "method", 600);
-            }
+            addGrammarContextCandidates(pool, context, grammar, analysis.insideClass);
 
-            // Variables, functions, classes declared in the document.
-            for (String fn : analysis.functions) {
-                addCandidate(pool, fn, "fn", context == ContextKind.EXPRESSION ? 340 : 260);
-            }
-            for (String cls : analysis.classes) {
-                addCandidate(pool, cls, "class", context == ContextKind.EXPRESSION ? 320 : 250);
-            }
-            for (String v : analysis.variables) {
-                int base = (context == ContextKind.EXPRESSION) ? 380 : 280;
-                addCandidate(pool, v, "var", base);
-            }
-            if (analysis.insideClass && analysis.currentClassName != null) {
-                List<MemberInfo> members = analysis.classMembers.get(analysis.currentClassName);
-                if (members != null) {
-                    for (MemberInfo m : members) {
-                        addCandidate(pool, m.name(), m.kind(), 370);
+            if (!isOpPrefix) {
+                boolean expectOperatorOnly = !manualTrigger && prefix.isEmpty() && (
+                        context == ContextKind.CONDITION_OP_EXPECTED
+                                || context == ContextKind.ASSIGN_OP_EXPECTED
+                                || context == ContextKind.FOR_IN_EXPECTED
+                                || context == ContextKind.FOR_COMMA_EXPECTED);
+
+                if (!expectOperatorOnly) {
+                    // Variables, functions, classes declared in the document.
+                    for (String fn : analysis.functions) {
+                        addCandidate(pool, fn, "fn", context == ContextKind.EXPRESSION ? 340 : 260);
                     }
-                }
-            }
+                    for (String cls : analysis.classes) {
+                        addCandidate(pool, cls, "class", context == ContextKind.EXPRESSION ? 320 : 250);
+                    }
+                    for (String v : analysis.variables) {
+                        int base = (context == ContextKind.EXPRESSION) ? 380 : 280;
+                        addCandidate(pool, v, "var", base);
+                    }
+                    if (analysis.insideClass && analysis.currentClassName != null) {
+                        List<MemberInfo> members = analysis.classMembers.get(analysis.currentClassName);
+                        if (members != null) {
+                            for (MemberInfo m : members) {
+                                addCandidate(pool, m.name(), m.kind(), 370);
+                            }
+                        }
+                    }
 
-            // Built-ins and keywords.
-            for (String fn : BUILTIN_FUNCTIONS) {
-                int base = (context == ContextKind.EXPRESSION) ? 310 : 230;
-                addCandidate(pool, fn, "fn", base);
-            }
-            for (String kw : KEYWORDS) {
-                int base = scoreKeywordForContext(kw, context);
-                addCandidate(pool, kw, "kw", base);
-            }
-            for (String id : analysis.otherIdentifiers) {
-                addCandidate(pool, id, "id", 150);
-            }
+                    // Built-ins and keywords.
+                    for (String fn : BUILTIN_FUNCTIONS) {
+                        int base = (context == ContextKind.EXPRESSION) ? 310 : 230;
+                        addCandidate(pool, fn, "fn", base);
+                    }
+                    for (String kw : KEYWORDS) {
+                        int base = scoreKeywordForContext(kw, context, grammar);
+                        addCandidate(pool, kw, "kw", base);
+                    }
+                    for (String id : analysis.otherIdentifiers) {
+                        addCandidate(pool, id, "id", 150);
+                    }
 
-            // Bigram next-word prediction boost from surrounding code.
-            if (analysis.previousWord != null) {
-                Map<String, Integer> nextCounts = analysis.bigrams.get(analysis.previousWord);
-                if (nextCounts != null) {
-                    for (Map.Entry<String, Integer> entry : nextCounts.entrySet()) {
-                        String nextWord = entry.getKey();
-                        int count = entry.getValue();
-                        CandidateInfo info = pool.get(nextWord);
-                        int boost = Math.min(240, count * 60);
-                        if (info != null) {
-                            info.score += boost;
-                        } else if (!KEYWORD_SET.contains(nextWord)) {
-                            addCandidate(pool, nextWord, "next", 200 + boost);
+                    // Bigram next-word prediction boost from surrounding code.
+                    if (analysis.previousWord != null) {
+                        Map<String, Integer> nextCounts = analysis.bigrams.get(analysis.previousWord);
+                        if (nextCounts != null) {
+                            for (Map.Entry<String, Integer> entry : nextCounts.entrySet()) {
+                                String nextWord = entry.getKey();
+                                int count = entry.getValue();
+                                CandidateInfo info = pool.get(nextWord);
+                                int boost = Math.min(240, count * 60);
+                                if (info != null) {
+                                    info.score += boost;
+                                } else if (!KEYWORD_SET.contains(nextWord)) {
+                                    addCandidate(pool, nextWord, "next", 200 + boost);
+                                }
+                            }
                         }
                     }
                 }
@@ -587,13 +643,97 @@ public final class Autocomplete {
         return new CompletionResult(wordStart, caretPos, prefix, afterDot, List.copyOf(matched));
     }
 
-    private static int scoreKeywordForContext(String kw, ContextKind context) {
+    private static void addGrammarContextCandidates(
+            Map<String, CandidateInfo> pool,
+            ContextKind context,
+            GrammarModel grammar,
+            boolean insideClass) {
+        switch (context) {
+            case FOR_IN_EXPECTED -> {
+                addCandidate(pool, "in", "grammar", 820);
+                addCandidate(pool, "=", "op", 760);
+            }
+            case FOR_COMMA_EXPECTED -> {
+                addCandidate(pool, ",", "grammar", 820);
+                for (String op : grammar.arithmeticOperators()) {
+                    addCandidate(pool, op, "op", 520);
+                }
+            }
+            case AFTER_ELSE -> addCandidate(pool, "if", "grammar", 820);
+            case AFTER_DECLARATION_NAME -> {
+                if (insideClass) {
+                    addCandidate(pool, "init", "method", 650);
+                }
+            }
+            case CONDITION_OP_EXPECTED -> {
+                int rank = 860;
+                for (String op : grammar.equalityOperators()) {
+                    addCandidate(pool, op, "op", rank);
+                    rank -= 10;
+                }
+                rank = 800;
+                for (String op : grammar.comparisonOperators()) {
+                    addCandidate(pool, op, "op", rank);
+                    rank -= 10;
+                }
+                for (String op : grammar.logicOperators()) {
+                    addCandidate(pool, op, "kw", 700);
+                }
+                for (String op : grammar.arithmeticOperators()) {
+                    addCandidate(pool, op, "op", 520);
+                }
+            }
+            case CONDITION_CHAIN_OP -> {
+                for (String op : grammar.logicOperators()) {
+                    addCandidate(pool, op, "kw", 780);
+                }
+                for (String op : grammar.arithmeticOperators()) {
+                    addCandidate(pool, op, "op", 540);
+                }
+            }
+            case ASSIGN_OP_EXPECTED -> {
+                int rank = 860;
+                for (String op : grammar.assignmentOperators()) {
+                    addCandidate(pool, op, "op", rank);
+                    rank -= 15;
+                }
+                for (String op : grammar.equalityOperators()) {
+                    addCandidate(pool, op, "op", 560);
+                }
+                for (String op : grammar.arithmeticOperators()) {
+                    addCandidate(pool, op, "op", 500);
+                }
+            }
+            case STATEMENT_START, EXPRESSION, AFTER_DOT -> {}
+        }
+    }
+
+    private static boolean isKnownOperatorPrefix(String s, GrammarModel grammar) {
+        return containsPrefix(grammar.equalityOperators(), s)
+                || containsPrefix(grammar.comparisonOperators(), s)
+                || containsPrefix(grammar.assignmentOperators(), s)
+                || containsPrefix(grammar.arithmeticOperators(), s);
+    }
+
+    private static boolean containsPrefix(List<String> ops, String prefix) {
+        for (String op : ops) {
+            if (op.startsWith(prefix)) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    private static int scoreKeywordForContext(String kw, ContextKind context, GrammarModel grammar) {
         return switch (context) {
-            case STATEMENT_START -> STATEMENT_KEYWORDS.contains(kw) ? 350 : 120;
+            case STATEMENT_START -> grammar.statementKeywords().contains(kw)
+                    || STATEMENT_KEYWORDS.contains(kw) ? 350 : 120;
             case EXPRESSION -> EXPRESSION_KEYWORDS.contains(kw) ? 300 : 110;
-            case FOR_IN_EXPECTED -> "in".equals(kw) ? 700 : 80;
-            case AFTER_ELSE -> "if".equals(kw) ? 700 : 100;
-            case AFTER_DECLARATION_NAME, AFTER_DOT -> 50;
+            case FOR_IN_EXPECTED -> "in".equals(kw) ? 820 : 80;
+            case AFTER_ELSE -> "if".equals(kw) ? 820 : 100;
+            case CONDITION_OP_EXPECTED -> ("and".equals(kw) || "or".equals(kw) || "in".equals(kw)) ? 700 : 60;
+            case CONDITION_CHAIN_OP -> ("and".equals(kw) || "or".equals(kw)) ? 780 : 60;
+            case FOR_COMMA_EXPECTED, ASSIGN_OP_EXPECTED, AFTER_DECLARATION_NAME, AFTER_DOT -> 50;
         };
     }
 
@@ -714,48 +854,114 @@ public final class Autocomplete {
         return null;
     }
 
-    private static ContextKind detectContext(String text, int wordStart, boolean afterDot) {
+    private static ContextKind detectContext(String text, int wordStart, boolean afterDot, GrammarModel grammar) {
         if (afterDot) {
             return ContextKind.AFTER_DOT;
         }
         int lineStart = text.lastIndexOf('\n', Math.max(0, wordStart - 1)) + 1;
         String beforeOnLine = text.substring(lineStart, wordStart);
-        List<String> lineWords = extractWords(beforeOnLine);
+        List<RawToken> lineTokens = scanTokens(beforeOnLine);
 
-        if (lineWords.isEmpty()) {
+        if (lineTokens.isEmpty()) {
             return ContextKind.STATEMENT_START;
         }
-        String last = lineWords.get(lineWords.size() - 1);
-        if ("def".equals(last) || "function".equals(last) || "class".equals(last)) {
+
+        RawToken firstTok = lineTokens.get(0);
+        RawToken lastTok = lineTokens.get(lineTokens.size() - 1);
+        String first = firstTok.text();
+        String last = lastTok.text();
+
+        if (lineTokens.size() == 1 && ("def".equals(first) || "function".equals(first) || "class".equals(first))) {
             return ContextKind.AFTER_DECLARATION_NAME;
         }
-        if ("else".equals(last)) {
+        if (lineTokens.size() == 1 && "else".equals(first)) {
             return ContextKind.AFTER_ELSE;
         }
-        if (lineWords.size() == 2 && "for".equals(lineWords.get(0))) {
-            // e.g. "for item " -> suggest "in"
-            return ContextKind.FOR_IN_EXPECTED;
+        if ("for".equals(first)) {
+            if (lineTokens.size() == 2 && lastTok.isWord()) {
+                return ContextKind.FOR_IN_EXPECTED;
+            }
+            boolean hasEq = false;
+            boolean hasComma = false;
+            for (int i = 2; i < lineTokens.size(); i++) {
+                String t = lineTokens.get(i).text();
+                if ("=".equals(t)) {
+                    hasEq = true;
+                } else if (",".equals(t)) {
+                    hasComma = true;
+                }
+            }
+            if (hasEq && !hasComma && isOperandToken(lastTok)) {
+                return ContextKind.FOR_COMMA_EXPECTED;
+            }
         }
+
+        boolean isConditionHeader = "if".equals(first) || "while".equals(first) || "elseif".equals(first)
+                || ("else".equals(first) && lineTokens.size() >= 2 && "if".equals(lineTokens.get(1).text()));
+        if (isConditionHeader) {
+            int exprStartIdx = ("else".equals(first)) ? 2 : 1;
+            if (lineTokens.size() > exprStartIdx && isOperandToken(lastTok)) {
+                boolean hasRelOp = hasRelationalOperator(lineTokens, exprStartIdx, grammar);
+                return hasRelOp ? ContextKind.CONDITION_CHAIN_OP : ContextKind.CONDITION_OP_EXPECTED;
+            }
+            return ContextKind.EXPRESSION;
+        }
+
+        // Lvalue at statement start (e.g. "x ", "nums[0] ", "a.balance ") -> assignment or expression operator
+        if (firstTok.isWord() && !KEYWORD_SET.contains(first)) {
+            boolean hasAssignOrRel = false;
+            for (RawToken t : lineTokens) {
+                if (isAssignOp(t.text())) {
+                    hasAssignOrRel = true;
+                    break;
+                }
+            }
+            if (!hasAssignOrRel && isSimpleLvalueEnding(lineTokens) && isOperandToken(lastTok)) {
+                return ContextKind.ASSIGN_OP_EXPECTED;
+            }
+        }
+
         return ContextKind.EXPRESSION;
     }
 
-    private static List<String> extractWords(String fragment) {
-        List<String> words = new ArrayList<>();
-        int i = 0;
-        while (i < fragment.length()) {
-            char c = fragment.charAt(i);
-            if (isIdentStart(c)) {
-                int j = i + 1;
-                while (j < fragment.length() && isIdentPart(fragment.charAt(j))) {
-                    j++;
-                }
-                words.add(fragment.substring(i, j));
-                i = j;
-            } else {
-                i++;
+    private static boolean hasRelationalOperator(List<RawToken> lineTokens, int fromIdx, GrammarModel grammar) {
+        for (int i = fromIdx; i < lineTokens.size(); i++) {
+            String t = lineTokens.get(i).text();
+            if (grammar.equalityOperators().contains(t) || grammar.comparisonOperators().contains(t)) {
+                return true;
             }
         }
-        return words;
+        return false;
+    }
+
+    private static boolean isSimpleLvalueEnding(List<RawToken> lineTokens) {
+        if (lineTokens.size() == 1) {
+            return true;
+        }
+        // Allow ident[expr] or ident.ident before assignment operator
+        int depth = 0;
+        for (int i = 1; i < lineTokens.size(); i++) {
+            String t = lineTokens.get(i).text();
+            if ("[".equals(t)) {
+                depth++;
+            } else if ("]".equals(t)) {
+                depth = Math.max(0, depth - 1);
+            } else if (depth == 0 && !".".equals(t) && !lineTokens.get(i).isWord()) {
+                return false;
+            }
+        }
+        return depth == 0;
+    }
+
+    private static boolean isOperandToken(RawToken tok) {
+        if (tok.kind() == TokenKind.NUMBER || tok.kind() == TokenKind.STRING) {
+            return true;
+        }
+        String t = tok.text();
+        if (tok.kind() == TokenKind.WORD) {
+            return "true".equals(t) || "false".equals(t) || !KEYWORD_SET.contains(t);
+        }
+        return ")".equals(t) || "]".equals(t);
     }
 
     private static Analysis analyzeDocument(String text, int wordStart, int caretPos) {
@@ -929,7 +1135,7 @@ public final class Autocomplete {
                 continue;
             }
             if (c == '\n') {
-                tokens.add(new RawToken("\n", i, i + 1, false));
+                tokens.add(new RawToken("\n", i, i + 1, TokenKind.NEWLINE));
                 i++;
                 continue;
             }
@@ -953,6 +1159,7 @@ public final class Autocomplete {
                         j++;
                     }
                 }
+                tokens.add(new RawToken(text.substring(i, j), i, j, TokenKind.STRING));
                 i = j;
                 continue;
             }
@@ -961,7 +1168,7 @@ public final class Autocomplete {
                 while (j < len && isIdentPart(text.charAt(j))) {
                     j++;
                 }
-                tokens.add(new RawToken(text.substring(i, j), i, j, true));
+                tokens.add(new RawToken(text.substring(i, j), i, j, TokenKind.WORD));
                 i = j;
                 continue;
             }
@@ -970,16 +1177,17 @@ public final class Autocomplete {
                 while (j < len && (Character.isDigit(text.charAt(j)) || text.charAt(j) == '.')) {
                     j++;
                 }
+                tokens.add(new RawToken(text.substring(i, j), i, j, TokenKind.NUMBER));
                 i = j;
                 continue;
             }
             if (i + 1 < len && text.charAt(i + 1) == '='
                     && (c == '+' || c == '-' || c == '*' || c == '/' || c == '=' || c == '!' || c == '<' || c == '>')) {
-                tokens.add(new RawToken(text.substring(i, i + 2), i, i + 2, false));
+                tokens.add(new RawToken(text.substring(i, i + 2), i, i + 2, TokenKind.OP));
                 i += 2;
                 continue;
             }
-            tokens.add(new RawToken(String.valueOf(c), i, i + 1, false));
+            tokens.add(new RawToken(String.valueOf(c), i, i + 1, TokenKind.OP));
             i++;
         }
         return tokens;

@@ -146,6 +146,7 @@ public class Main extends JFrame {
                 new Color(251, 191, 36)
         ));
 
+        GrammarModel grammarModel = GrammarModel.getDefault();
         Autocomplete autocomplete = Autocomplete.attach(codeEditor, new Autocomplete.Theme(
                 new Color(8, 36, 59),
                 borderColor,
@@ -153,7 +154,8 @@ public class Main extends JFrame {
                 foregroundLight,
                 new Color(147, 197, 253),
                 new Color(148, 163, 184)
-        ));
+        ), grammarModel);
+        SmartIndent.attach(codeEditor, grammarModel);
 
         codeEditor.setFocusTraversalKeysEnabled(false);
         codeEditor.addKeyListener(new KeyAdapter() {
