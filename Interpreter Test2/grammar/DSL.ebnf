@@ -1,0 +1,56 @@
+(* DSL grammar — canonical template. Lexer emits NEWLINE, INDENT, DEDENT. *)
+
+program        = { newline }, { statement, { newline } } ;
+
+statement      = print_stmt | if_stmt | while_stmt | for_stmt | func_def
+               | class_def | return_stmt | assign_stmt | expr_stmt ;
+
+print_stmt     = "print", expression ;
+
+if_stmt        = "if", expression, newline, indent, block_body, dedent, [ else_chain ] ;
+else_chain     = ( "else" "if", expression, newline, indent, block_body, dedent, [ else_chain ] )
+               | ( "else", newline, indent, block_body, dedent ) ;
+
+while_stmt     = "while", expression, newline, indent, block_body, dedent ;
+
+for_stmt       = "for", identifier, ( "in", expression | "=", expression, ",", expression ),
+                 newline, indent, block_body, dedent ;
+
+func_def       = "def", identifier, "(", [ param_list ], ")", newline, indent, block_body, dedent ;
+param_list     = identifier, { ",", identifier } ;
+
+class_def      = "class", identifier, newline, indent, { class_member, { newline } }, dedent ;
+class_member   = func_def | statement ;
+
+return_stmt    = "return", expression ;
+
+assign_stmt    = lvalue, ( "=" | "+=" | "-=" | "*=" | "/=" ), expression ;
+lvalue         = identifier | index_expr | field_expr ;
+
+expr_stmt      = expression ;
+
+expression     = logic_or ;
+logic_or       = logic_and, { "or", logic_and } ;
+logic_and      = equality, { "and", equality } ;
+equality       = comparison, { ( "==" | "!=" ), comparison } ;
+comparison     = term, { ( ">" | ">=" | "<" | "<=" | "in" ), term } ;
+term           = factor, { ( "+" | "-" ), factor } ;
+factor         = unary, { ( "*" | "/" | "%" ), unary } ;
+unary          = ( "+" | "-" | "not" ), unary | postfix ;
+postfix        = primary, { postfix_suffix } ;
+postfix_suffix = ".", identifier, [ call_args ] | "[", slice_or_index, "]" ;
+
+primary        = number | string | boolean | identifier ( call_args | class_ctor )?
+               | "(", expression, ")" | list_literal ;
+
+list_literal   = "[", [ expression, { ",", expression } ], "]" ;
+call_args      = "(", [ expression, { ",", expression } ], ")" ;
+class_ctor     = call_args ;
+
+slice_or_index = ":", [ expression ], [ ":", [ expression ] ]
+               | expression, [ ":", [ expression ], [ ":", [ expression ] ] ] ;
+
+block_body     = { statement, { newline } } ;
+newline        = NEWLINE ;
+indent         = INDENT ;
+dedent         = DEDENT ;

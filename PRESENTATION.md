@@ -43,7 +43,7 @@ flowchart LR
   INT --> OUT[stdout / GUI console]
 ```
 
-**Komponen Java:** `Lexer` · `Parser` · `Interpreter` · `Main` (GUI) · `RunTests` (evaluasi)
+**Komponen Java:** `Lexer` · `grammar/DSL.ebnf` · `GrammarParser` / `Parser` · `AstKind` + node classes · `Interpreter` · `Main` (GUI: **Lex**, **Parse**) · `RunTests` (12/12)
 
 ---
 

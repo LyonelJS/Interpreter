@@ -1,6 +1,6 @@
 # DSL Interpreter (Compilation Techniques Final Project)
 
-Tree-walking interpreter for a small indentation-based language (see `Interpreter Input.pdf`). Pipeline: **Lexer → Parser (recursive descent) → Interpreter**, with an optional Swing IDE.
+Tree-walking interpreter for a small indentation-based language (see `Interpreter Input.pdf`). Pipeline: **Lexer → GrammarParser (`grammar/DSL.ebnf`) → AST → Interpreter**, with an optional Swing IDE.
 
 ## Requirements
 
@@ -28,7 +28,7 @@ java -cp out/production/Interpreter\ Test2 Main
 3. Output appears in **Console Output**; use the console for `input()` prompts (press Enter to submit)
 4. **Open** / **Save** (or **Ctrl+S**) for `.dsl` files; **Load example** dropdown loads files from `examples/`
 5. Status bar: file name, **Ln/Col** caret position, run status
-6. **Lex** (or **Ctrl+Shift+L**) prints tokens to the console (good for demos)
+6. **Lex** (**Ctrl+Shift+L**) or **Parse** (**Ctrl+Shift+P**) — token stream or AST in the console
 7. **Copy output** / **Clear output** for the console
 8. Syntax highlighting in the code editor (keywords, strings, comments, numbers)
 
@@ -57,9 +57,14 @@ java -cp out/production/Interpreter\ Test2 RunTests
 
 | Path | Role |
 |------|------|
+| `grammar/DSL.ebnf` | Canonical grammar template (EBNF) |
+| `grammar/README.md` | Maps EBNF rules → Java parser methods |
 | `src/Lexer.java` | Tokenization + indentation |
-| `src/Parser.java` | Recursive-descent parser + symbol table |
-| `src/Interpreter.java` | Evaluation |
+| `src/GrammarParser.java` | Recursive-descent parser (one method per grammar rule) |
+| `src/Parser.java` | Public entry: `parse()` → rule `program` |
+| `src/AstKind.java`, `src/*Node.java` | Tagged AST nodes (`kind()`) |
+| `src/AstPrinter.java` | AST text for GUI **Parse** |
+| `src/Interpreter.java` | Tree-walking evaluation (`switch` on `AstKind`) |
 | `src/Main.java` | Swing UI |
 | `src/HeadlessRun.java` | CLI runner |
 | `src/RunTests.java` | Regression tests |

@@ -26,31 +26,33 @@ public class Interpreter {
 
     public Object evaluate(ASTNode node) {
         ensureRunning();
-        if (node instanceof NumberNode) return evaluateNumber((NumberNode) node);
-        if (node instanceof StringNode) return evaluateString((StringNode) node);
-        if (node instanceof BooleanNode) return evaluateBoolean((BooleanNode) node);
-        if (node instanceof IdentifierNode) return evaluateIdentifier((IdentifierNode) node);
-        if (node instanceof BinaryOpNode) return evaluateBinaryOp((BinaryOpNode) node);
-        if (node instanceof UnaryOpNode) return evaluateUnaryOp((UnaryOpNode) node);
-        if (node instanceof AssignmentNode) return evaluateAssignment((AssignmentNode) node);
-        if (node instanceof IndexAssignmentNode) return evaluateIndexAssignment((IndexAssignmentNode) node);
-        if (node instanceof FieldAssignmentNode) return evaluateFieldAssignment((FieldAssignmentNode) node);
-        if (node instanceof PrintNode) return evaluatePrint((PrintNode) node);
-        if (node instanceof ReturnNode) return evaluateReturn((ReturnNode) node);
-        if (node instanceof BlockNode) return evaluateBlock((BlockNode) node);
-        if (node instanceof IfNode) return evaluateIf((IfNode) node);
-        if (node instanceof WhileNode) return evaluateWhile((WhileNode) node);
-        if (node instanceof ForEachNode) return evaluateForEach((ForEachNode) node);
-        if (node instanceof ForNode) return evaluateFor((ForNode) node);
-        if (node instanceof FunctionDefinitionNode) return evaluateFunctionDefinition((FunctionDefinitionNode) node);
-        if (node instanceof FunctionCallNode) return evaluateFunctionCall((FunctionCallNode) node);
-        if (node instanceof ClassDefinitionNode) return evaluateClassDefinition((ClassDefinitionNode) node);
-        if (node instanceof ObjectCreationNode) return evaluateObjectCreation((ObjectCreationNode) node);
-        if (node instanceof MethodCallNode) return evaluateMethodCall((MethodCallNode) node);
-        if (node instanceof ListNode) return evaluateList((ListNode) node);
-        if (node instanceof IndexNode) return evaluateIndex((IndexNode) node);
-        if (node instanceof SliceNode) return evaluateSlice((SliceNode) node);
-        throw new RuntimeException("Unknown AST node type: " + node.getClass().getName());
+        return switch (node.kind()) {
+            case NUMBER -> evaluateNumber((NumberNode) node);
+            case STRING -> evaluateString((StringNode) node);
+            case BOOLEAN -> evaluateBoolean((BooleanNode) node);
+            case IDENTIFIER -> evaluateIdentifier((IdentifierNode) node);
+            case BINARY_OP -> evaluateBinaryOp((BinaryOpNode) node);
+            case UNARY_OP -> evaluateUnaryOp((UnaryOpNode) node);
+            case ASSIGNMENT -> evaluateAssignment((AssignmentNode) node);
+            case INDEX_ASSIGNMENT -> evaluateIndexAssignment((IndexAssignmentNode) node);
+            case FIELD_ASSIGNMENT -> evaluateFieldAssignment((FieldAssignmentNode) node);
+            case PRINT -> evaluatePrint((PrintNode) node);
+            case RETURN -> evaluateReturn((ReturnNode) node);
+            case BLOCK -> evaluateBlock((BlockNode) node);
+            case IF -> evaluateIf((IfNode) node);
+            case WHILE -> evaluateWhile((WhileNode) node);
+            case FOR_EACH -> evaluateForEach((ForEachNode) node);
+            case FOR -> evaluateFor((ForNode) node);
+            case FUNCTION_DEF -> evaluateFunctionDefinition((FunctionDefinitionNode) node);
+            case FUNCTION_CALL -> evaluateFunctionCall((FunctionCallNode) node);
+            case CLASS_DEF -> evaluateClassDefinition((ClassDefinitionNode) node);
+            case OBJECT_CREATION -> evaluateObjectCreation((ObjectCreationNode) node);
+            case METHOD_CALL -> evaluateMethodCall((MethodCallNode) node);
+            case LIST -> evaluateList((ListNode) node);
+            case INDEX -> evaluateIndex((IndexNode) node);
+            case SLICE -> evaluateSlice((SliceNode) node);
+            case FIELD_ACCESS -> evaluateFieldAccess((FieldAccessNode) node);
+        };
     }
 
     private String formatValue(Object value) {
@@ -202,6 +204,14 @@ public class Interpreter {
         Object value = evaluate(node.value);
         instance.set(node.fieldName.value, value);
         return value;
+    }
+
+    private Object evaluateFieldAccess(FieldAccessNode node) {
+        Object targetObj = evaluate(node.target);
+        if (!(targetObj instanceof Instance)) {
+            throw runtimeError(node, "Field access target is not an instance.");
+        }
+        return ((Instance) targetObj).get(node.fieldName.value);
     }
 
     private Object evaluateNumber(NumberNode node) {

@@ -27,7 +27,7 @@ public class Main extends JFrame {
     private final JTextPane codeEditor;
     public static JTextArea consoleArea;
     private final JButton runButton, clearButton, stopButton, openButton, saveButton;
-    private final JButton lexButton, copyConsoleButton, clearConsoleButton;
+    private final JButton lexButton, parseButton, copyConsoleButton, clearConsoleButton;
     private final JComboBox<String> examplesCombo;
     private final JLabel statusLabel;
     private final JLabel fileLabel;
@@ -74,6 +74,7 @@ public class Main extends JFrame {
         openButton = new JButton("Open");
         saveButton = new JButton("Save");
         lexButton = new JButton("Lex");
+        parseButton = new JButton("Parse");
         copyConsoleButton = new JButton("Copy output");
         clearConsoleButton = new JButton("Clear output");
 
@@ -88,6 +89,7 @@ public class Main extends JFrame {
         styleButton(openButton, fileButtonColor, fileButtonHover);
         styleButton(saveButton, fileButtonColor, fileButtonHover);
         styleButton(lexButton, toolButtonColor, toolButtonHover);
+        styleButton(parseButton, toolButtonColor, toolButtonHover);
         styleButton(copyConsoleButton, toolButtonColor, toolButtonHover);
         styleButton(clearConsoleButton, toolButtonColor, toolButtonHover);
 
@@ -106,6 +108,7 @@ public class Main extends JFrame {
         buttonPanel.add(openButton);
         buttonPanel.add(saveButton);
         buttonPanel.add(lexButton);
+        buttonPanel.add(parseButton);
         buttonPanel.add(copyConsoleButton);
         buttonPanel.add(clearConsoleButton);
         buttonPanel.add(examplesCombo);
@@ -370,6 +373,7 @@ public class Main extends JFrame {
         openButton.addActionListener((ActionEvent e) -> openFromDisk());
         saveButton.addActionListener((ActionEvent e) -> saveToDisk(false));
         lexButton.addActionListener((ActionEvent e) -> showLexerTokens());
+        parseButton.addActionListener((ActionEvent e) -> showParseTree());
         copyConsoleButton.addActionListener((ActionEvent e) -> copyConsoleToClipboard());
         clearConsoleButton.addActionListener((ActionEvent e) -> clearConsoleOutput());
         examplesCombo.addActionListener(e -> {
@@ -400,6 +404,13 @@ public class Main extends JFrame {
             @Override
             public void actionPerformed(ActionEvent e) {
                 showLexerTokens();
+            }
+        });
+        codeEditor.getInputMap().put(KeyStroke.getKeyStroke("control shift P"), "parse");
+        codeEditor.getActionMap().put("parse", new AbstractAction() {
+            @Override
+            public void actionPerformed(ActionEvent e) {
+                showParseTree();
             }
         });
 
@@ -524,6 +535,29 @@ public class Main extends JFrame {
         }
     }
 
+    private void showParseTree() {
+        String code = codeEditor.getText();
+        if (code.isEmpty()) {
+            setStatus("Nothing to parse", true);
+            return;
+        }
+        try {
+            Parser parser = new Parser(new Lexer(code).tokenize());
+            ASTNode ast = parser.parse();
+            String tree = AstPrinter.print(ast);
+            consoleArea.setText("--- AST (grammar rule program → Block) ---\n" + tree);
+            consoleArea.setEditable(false);
+            setStatus("Parse finished — see console", false);
+        } catch (Exception ex) {
+            consoleArea.setText("Parse error: " + ErrorMessages.friendly(ex) + "\n");
+            setStatus("Parse failed", true);
+            Integer line = ErrorMessages.parseLineNumber(ErrorMessages.friendly(ex));
+            if (line != null) {
+                scrollToEditorLine(line);
+            }
+        }
+    }
+
     private void copyConsoleToClipboard() {
         String text = consoleArea.getText();
         if (text.isEmpty()) {
@@ -552,6 +586,7 @@ public class Main extends JFrame {
         saveButton.setEnabled(!busy);
         examplesCombo.setEnabled(!busy);
         lexButton.setEnabled(!busy);
+        parseButton.setEnabled(!busy);
         clearButton.setEnabled(!busy);
     }
 

@@ -31,13 +31,17 @@ Classic phases follow *Crafting Interpreters* (tree-walking evaluation) and Pyth
 
 Single-pass scanner over characters; keyword map; `//` comments; indent stack converts leading spaces to `INDENT`/`DEDENT` after newlines.
 
-### 4.2 Parser
+### 4.2 Grammar & parser
 
-Recursive descent with precedence levels: `logicOr` → `logicAnd` → `equality` → `comparison` (including `in`) → `term` → `factor` → `unary` → `primary`. Statements: `print`, `if`, `while`, `for`, `def`, `class`, `return`, assignment. A scoped symbol table detects duplicate definitions and class vs function calls.
+A formal **EBNF** template lives in `Interpreter Test2/grammar/DSL.ebnf` (see `grammar/README.md` for the rule→method map). `GrammarRule` enum lists the same rule names.
+
+`GrammarParser` implements recursive descent: one Java method per grammar rule (e.g. `program()`, `ifStmt()`, `expression()` … `listLiteral()`). `Parser` is a thin façade: `parse()` → `program()`. AST nodes are split into `src/*Node.java`, each tagged with `AstKind.kind()`.
+
+Precedence is encoded in the expression rule chain (`logicOr` → … → `primary` / `postfix`). A scoped symbol table detects duplicate definitions and class vs function calls.
 
 ### 4.3 Interpreter
 
-Visitor-style dispatch on AST node types. `Environment` linked scopes for globals, blocks, functions, and methods (`this` instance). Lists are `ArrayList`; classes are `ClassValue` with `init` constructor pattern.
+Dispatch on `AstKind` (switch) with `evaluate*` helpers. `Environment` linked scopes for globals, blocks, functions, and methods (`this` instance). Lists are `ArrayList`; classes are `ClassValue` with `init` constructor pattern.
 
 ### 4.4 Application
 
@@ -61,7 +65,7 @@ Data structures: `ArrayList` for tokens and lists; `HashMap` for symbols and fie
 
 **Procedure:** `java -cp out/production/Interpreter\ Test2 RunTests` from `Interpreter Test2`.
 
-**Result:** 6/6 automated tests pass (lists, loops, membership, accumulator, grocery, strings). GUI manual run matches sample outputs for non-interactive scripts. Cooperative **Stop** tested via `manual_long_loop.dsl`.
+**Result:** **12/12** automated tests pass (legacy PDF examples + `demo-*.dsl` suite). GUI **Lex** / **Parse** show tokens and AST. Cooperative **Stop** tested via `manual_long_loop.dsl`.
 
 **Limitations:** No bytecode/compiler backend; error recovery is fail-fast; `input()` in GUI requires user typing in console pane.
 

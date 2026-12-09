@@ -1,0 +1,28 @@
+/** Each {@link GrammarParser} method implements one rule in {@code grammar/DSL.ebnf}. */
+public enum GrammarRule {
+    PROGRAM,
+    STATEMENT,
+    PRINT_STMT,
+    IF_STMT,
+    ELSE_CHAIN,
+    WHILE_STMT,
+    FOR_STMT,
+    FUNC_DEF,
+    CLASS_DEF,
+    CLASS_MEMBER,
+    RETURN_STMT,
+    ASSIGN_STMT,
+    EXPR_STMT,
+    EXPRESSION,
+    LOGIC_OR,
+    LOGIC_AND,
+    EQUALITY,
+    COMPARISON,
+    TERM,
+    FACTOR,
+    UNARY,
+    PRIMARY,
+    POSTFIX,
+    LIST_LITERAL,
+    BLOCK_BODY
+}
