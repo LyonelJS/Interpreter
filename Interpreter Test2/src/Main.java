@@ -24,7 +24,7 @@ import java.util.stream.Stream;
 import javax.swing.filechooser.FileNameExtensionFilter;
 
 public class Main extends JFrame {
-    private final JTextPane codeEditor;
+    private final JTextPane codeEditor; // a CodeEditorPane
     public static JTextArea consoleArea;
     private final JButton runButton, clearButton, stopButton, openButton, saveButton;
     private final JButton lexButton, parseButton, copyConsoleButton, clearConsoleButton;
@@ -34,6 +34,14 @@ public class Main extends JFrame {
     private final JLabel statusLabel;
     private final JLabel fileLabel;
     private final JLabel caretLabel;
+    private JLabel engineStatusLabel;
+    private final JComponent engineSwitch;
+    private final Theme.Dot statusDot;
+    private final ExplorerPanel explorer;
+    private final JPanel bottomCards;
+    private final Theme.Segment outputTab, problemsTab;
+    private final DefaultListModel<CompileError.Problem> problemsModel = new DefaultListModel<>();
+    private final JList<CompileError.Problem> problemsList;
     private File currentFile;
 
     public static final Object inputLock = new Object();
@@ -44,152 +52,158 @@ public class Main extends JFrame {
     public static boolean headless = false;
 
     public Main() {
-        setTitle("Compilation Techniques — DSL Interpreter");
-        setSize(1200, 800);
+        setTitle("DSL Studio — Compilation Techniques");
+        setSize(1280, 820);
+        setMinimumSize(new Dimension(980, 620));
         setDefaultCloseOperation(JFrame.EXIT_ON_CLOSE);
+        UIManager.put("ToolTip.background", Theme.RAISED);
+        UIManager.put("ToolTip.foreground", Theme.TEXT);
+        UIManager.put("ToolTip.border", BorderFactory.createCompoundBorder(
+                BorderFactory.createLineBorder(Theme.BORDER), BorderFactory.createEmptyBorder(5, 8, 5, 8)));
+        UIManager.put("ToolTip.font", Theme.ui(Font.PLAIN, 12f));
+        ToolTipManager.sharedInstance().setInitialDelay(350);
 
-        Color backgroundDark = new Color(1, 22, 39);
-        Color panelDark = new Color(5, 29, 48);
-        Color foregroundLight = new Color(226, 232, 240);
-        Color borderColor = new Color(51, 65, 85);
-        Color highlightColor = new Color(96, 165, 250);
-        Color lineNumberColor = new Color(75, 85, 99);
+        JPanel root = new JPanel(new BorderLayout());
+        root.setBackground(Theme.WINDOW);
+        setContentPane(root);
 
-        Color runButtonColor = new Color(34, 197, 94);
-        Color runButtonHover = new Color(22, 163, 74);
-        Color clearButtonColor = new Color(234, 179, 8);
-        Color clearButtonHover = new Color(202, 138, 4);
-        Color stopButtonColor = new Color(239, 68, 68);
-        Color stopButtonHover = new Color(220, 38, 38);
+        // ---------------------------------------------------------------- buttons
+        runButton = new Theme.FlatButton("Run", Theme.Glyph.PLAY, Theme.Kind.RUN);
+        stopButton = new Theme.FlatButton("Stop", Theme.Glyph.STOP, Theme.Kind.STOP);
+        examplesButton = new Theme.FlatButton("Examples", Theme.Glyph.BOOK, Theme.Kind.GHOST);
+        openButton = new Theme.FlatButton("Open", Theme.Glyph.FOLDER, Theme.Kind.GHOST);
+        saveButton = new Theme.FlatButton("Save", Theme.Glyph.SAVE, Theme.Kind.GHOST);
+        clearButton = new Theme.FlatButton("Clear", Theme.Glyph.ERASE, Theme.Kind.GHOST);
+        lexButton = new Theme.FlatButton("Tokens", Theme.Glyph.TOKENS, Theme.Kind.TOOL);
+        parseButton = new Theme.FlatButton("Parse", Theme.Glyph.BRACES, Theme.Kind.TOOL);
+        treeButton = new Theme.FlatButton("Syntax tree", Theme.Glyph.TREE, Theme.Kind.TOOL);
+        bytecodeButton = new Theme.FlatButton("Bytecode", Theme.Glyph.CHIP, Theme.Kind.TOOL);
+        grammarButton = new Theme.FlatButton("Grammar LL(1)", Theme.Glyph.TABLE, Theme.Kind.TOOL);
+        copyConsoleButton = new Theme.FlatButton("", Theme.Glyph.COPY, Theme.Kind.GHOST);
+        clearConsoleButton = new Theme.FlatButton("", Theme.Glyph.TRASH, Theme.Kind.GHOST);
 
-        JPanel contentPane = new JPanel(new BorderLayout());
-        contentPane.setBackground(backgroundDark);
-        contentPane.setBorder(BorderFactory.createEmptyBorder(10, 10, 10, 10));
-        setContentPane(contentPane);
+        runButton.setToolTipText("Run the program (Ctrl+Enter)");
+        stopButton.setToolTipText("Stop the running program");
+        examplesButton.setToolTipText("Browse all sample programs with a preview (Ctrl+E)");
+        openButton.setToolTipText("Open a .dsl file");
+        saveButton.setToolTipText("Save to a .dsl file (Ctrl+S)");
+        clearButton.setToolTipText("Empty the editor");
+        lexButton.setToolTipText("Lexer: show the token stream, including INDENT and DEDENT (Ctrl+Shift+L)");
+        parseButton.setToolTipText("Parser: show the syntax tree as text (Ctrl+Shift+P)");
+        treeButton.setToolTipText("Draw the syntax tree (Ctrl+Shift+T)");
+        bytecodeButton.setToolTipText("Compile and show the bytecode (Ctrl+Shift+B)");
+        grammarButton.setToolTipText("FIRST / FOLLOW sets and the LL(1) parse table of grammar/DSL.ebnf");
+        copyConsoleButton.setToolTipText("Copy the output");
+        clearConsoleButton.setToolTipText("Clear the output");
 
-        JPanel buttonPanel = new JPanel(new FlowLayout(FlowLayout.LEFT, 15, 10));
-        buttonPanel.setBackground(backgroundDark);
+        // The engine choice: a model kept in a combo box, shown as a two-part switch.
+        engineCombo = new JComboBox<>(new String[]{"Tree-walking interpreter", "Bytecode VM"});
+        Theme.Segment interpreterSegment = new Theme.Segment("Interpreter");
+        Theme.Segment vmSegment = new Theme.Segment("Bytecode VM");
+        interpreterSegment.setToolTipText("Run by walking the syntax tree");
+        vmSegment.setToolTipText("Compile to bytecode and run it on the virtual machine");
+        ButtonGroup engines = new ButtonGroup();
+        engines.add(interpreterSegment);
+        engines.add(vmSegment);
+        interpreterSegment.setSelected(true);
+        interpreterSegment.addActionListener(e -> engineCombo.setSelectedIndex(0));
+        vmSegment.addActionListener(e -> engineCombo.setSelectedIndex(1));
+        engineCombo.addActionListener(e -> {
+            boolean vm = engineCombo.getSelectedIndex() == 1;
+            (vm ? vmSegment : interpreterSegment).setSelected(true);
+            if (engineStatusLabel != null) engineStatusLabel.setText(vm ? "Bytecode VM" : "Interpreter");
+        });
+        engineSwitch = Theme.segmentGroup(interpreterSegment, vmSegment);
 
-        runButton = new JButton("Run");
-        clearButton = new JButton("Clear");
-        stopButton = new JButton("Stop");
-        openButton = new JButton("Open");
-        saveButton = new JButton("Save");
-        lexButton = new JButton("Lex");
-        parseButton = new JButton("Parse");
-        copyConsoleButton = new JButton("Copy output");
-        clearConsoleButton = new JButton("Clear output");
-
-        Color fileButtonColor = new Color(59, 130, 246);
-        Color fileButtonHover = new Color(37, 99, 235);
-        Color toolButtonColor = new Color(100, 116, 139);
-        Color toolButtonHover = new Color(71, 85, 105);
-
-        styleButton(runButton, runButtonColor, runButtonHover);
-        styleButton(clearButton, clearButtonColor, clearButtonHover);
-        styleButton(stopButton, stopButtonColor, stopButtonHover);
-        styleButton(openButton, fileButtonColor, fileButtonHover);
-        styleButton(saveButton, fileButtonColor, fileButtonHover);
-        styleButton(lexButton, toolButtonColor, toolButtonHover);
-        styleButton(parseButton, toolButtonColor, toolButtonHover);
-        styleButton(copyConsoleButton, toolButtonColor, toolButtonHover);
-        styleButton(clearConsoleButton, toolButtonColor, toolButtonHover);
-
+        // Kept for the quick list of examples (and older scripts); the sidebar is the main way in.
         examplesCombo = new JComboBox<>();
         examplesCombo.addItem("— Load example —");
         for (String name : listExamplePrograms()) {
             examplesCombo.addItem(name);
         }
-        examplesCombo.setBackground(panelDark);
-        examplesCombo.setForeground(foregroundLight);
-        examplesCombo.setFont(new Font("Segoe UI", Font.PLAIN, 12));
 
-        buttonPanel.add(runButton);
-        buttonPanel.add(stopButton);
-        buttonPanel.add(clearButton);
-        buttonPanel.add(openButton);
-        buttonPanel.add(saveButton);
-        buttonPanel.add(lexButton);
-        buttonPanel.add(parseButton);
-        buttonPanel.add(copyConsoleButton);
-        buttonPanel.add(clearConsoleButton);
-        buttonPanel.add(examplesCombo);
-        clearButton.setText("Clear code");
-        styleButton(clearButton, clearButtonColor, clearButtonHover);
+        // ---------------------------------------------------------------- header
+        JPanel header = new JPanel(new BorderLayout());
+        header.setBackground(Theme.HEADER);
+        header.setBorder(BorderFactory.createCompoundBorder(
+                BorderFactory.createMatteBorder(0, 0, 1, 0, Theme.BORDER),
+                BorderFactory.createEmptyBorder(10, 16, 10, 14)));
 
-        // Second row: compiler tools and the choice of execution engine.
-        JPanel toolsPanel = new JPanel(new FlowLayout(FlowLayout.LEFT, 15, 4));
-        toolsPanel.setBackground(backgroundDark);
-        JLabel engineLabel = new JLabel("Run with:");
-        engineLabel.setForeground(foregroundLight);
-        engineLabel.setFont(new Font("Segoe UI", Font.BOLD, 13));
-        engineCombo = new JComboBox<>(new String[]{"Tree-walking interpreter", "Bytecode VM"});
-        engineCombo.setBackground(panelDark);
-        engineCombo.setForeground(foregroundLight);
-        engineCombo.setFont(new Font("Segoe UI", Font.PLAIN, 12));
-        engineCombo.setToolTipText("Choose how the program is executed: walk the syntax tree, or compile to bytecode and run it on the virtual machine");
-        Color compilerButtonColor = new Color(124, 58, 237);
-        Color compilerButtonHover = new Color(109, 40, 217);
-        examplesButton = new JButton("Examples…");
-        styleButton(examplesButton, fileButtonColor, fileButtonHover);
-        examplesButton.setToolTipText("Browse the sample programs: course handout, language features, algorithms, errors (Ctrl+E)");
-        treeButton = new JButton("Syntax tree");
-        bytecodeButton = new JButton("Bytecode");
-        grammarButton = new JButton("Grammar (LL(1))");
-        styleButton(treeButton, compilerButtonColor, compilerButtonHover);
-        styleButton(bytecodeButton, compilerButtonColor, compilerButtonHover);
-        styleButton(grammarButton, compilerButtonColor, compilerButtonHover);
-        treeButton.setToolTipText("Draw the abstract syntax tree of the program (Ctrl+Shift+T)");
-        bytecodeButton.setToolTipText("Compile the program and show its bytecode (Ctrl+Shift+B)");
-        grammarButton.setToolTipText("FIRST / FOLLOW sets and the LL(1) parse table of grammar/DSL.ebnf");
-        toolsPanel.add(examplesButton);
-        toolsPanel.add(engineLabel);
-        toolsPanel.add(engineCombo);
-        toolsPanel.add(treeButton);
-        toolsPanel.add(bytecodeButton);
-        toolsPanel.add(grammarButton);
+        JPanel brand = new JPanel(new FlowLayout(FlowLayout.LEFT, 0, 0));
+        brand.setOpaque(false);
+        brand.add(Theme.logo(32));
+        brand.add(Box.createHorizontalStrut(11));
+        JPanel titles = new JPanel(new GridLayout(2, 1, 0, 0));
+        titles.setOpaque(false);
+        JLabel appName = new JLabel("DSL Studio");
+        appName.setFont(Theme.ui(Font.BOLD, 15.5f));
+        appName.setForeground(Theme.TEXT);
+        JLabel appSub = new JLabel("Lexer · LL(1) parser · Interpreter · Bytecode VM");
+        appSub.setFont(Theme.ui(Font.PLAIN, 11.5f));
+        appSub.setForeground(Theme.MUTED);
+        titles.add(appName);
+        titles.add(appSub);
+        brand.add(titles);
+        header.add(brand, BorderLayout.WEST);
 
-        JPanel inputPanel = new JPanel(new BorderLayout());
-        inputPanel.setBackground(panelDark);
-        inputPanel.setBorder(BorderFactory.createCompoundBorder(
-            BorderFactory.createLineBorder(borderColor, 1),
-            BorderFactory.createEmptyBorder(5, 5, 5, 5)
-        ));
+        JPanel actions = new JPanel(new FlowLayout(FlowLayout.RIGHT, 8, 0));
+        actions.setOpaque(false);
+        JLabel runWith = new JLabel("Run with");
+        runWith.setFont(Theme.ui(Font.PLAIN, 12f));
+        runWith.setForeground(Theme.MUTED);
+        actions.add(runWith);
+        actions.add(engineSwitch);
+        actions.add(Box.createHorizontalStrut(6));
+        actions.add(runButton);
+        actions.add(stopButton);
+        header.add(actions, BorderLayout.EAST);
 
-        JLabel inputLabel = new JLabel("Code Editor");
-        inputLabel.setForeground(highlightColor);
-        inputLabel.setFont(new Font("Segoe UI", Font.BOLD, 13));
-        inputLabel.setBorder(BorderFactory.createEmptyBorder(0, 5, 5, 0));
-        inputPanel.add(inputLabel, BorderLayout.NORTH);
+        // ---------------------------------------------------------------- toolbar
+        JPanel toolbar = new JPanel();
+        toolbar.setLayout(new BoxLayout(toolbar, BoxLayout.X_AXIS));
+        toolbar.setBackground(Theme.WINDOW);
+        toolbar.setBorder(BorderFactory.createCompoundBorder(
+                BorderFactory.createMatteBorder(0, 0, 1, 0, Theme.BORDER),
+                BorderFactory.createEmptyBorder(7, 10, 7, 12)));
+        for (JComponent c : new JComponent[]{examplesButton, openButton, saveButton, clearButton}) {
+            toolbar.add(c);
+            toolbar.add(Box.createHorizontalStrut(2));
+        }
+        toolbar.add(Box.createHorizontalStrut(8));
+        toolbar.add(Theme.separator());
+        toolbar.add(Box.createHorizontalStrut(12));
+        JLabel compilerLabel = Theme.sectionLabel("Compiler");
+        toolbar.add(compilerLabel);
+        toolbar.add(Box.createHorizontalStrut(10));
+        for (JComponent c : new JComponent[]{lexButton, parseButton, treeButton, bytecodeButton, grammarButton}) {
+            toolbar.add(c);
+            toolbar.add(Box.createHorizontalStrut(6));
+        }
+        toolbar.add(Box.createHorizontalGlue());
 
-        Font editorFont = resolveMonospaceFont(14);
-        codeEditor = new JTextPane();
+        JPanel top = new JPanel(new BorderLayout());
+        top.add(header, BorderLayout.NORTH);
+        top.add(toolbar, BorderLayout.SOUTH);
+        root.add(top, BorderLayout.NORTH);
+
+        // ---------------------------------------------------------------- editor
+        CodeEditorPane editor = new CodeEditorPane();
+        codeEditor = editor;
+        Font editorFont = Theme.mono(14.5f);
         codeEditor.setContentType("text/plain");
         codeEditor.setFont(editorFont);
-        codeEditor.setBorder(BorderFactory.createEmptyBorder(15, 15, 15, 15));
-        codeEditor.setBackground(panelDark);
-        codeEditor.setForeground(foregroundLight);
-        codeEditor.setCaretColor(highlightColor);
-        codeEditor.setSelectionColor(new Color(53, 72, 94));
-        codeEditor.setSelectedTextColor(foregroundLight);
+        codeEditor.setMargin(new Insets(10, 14, 10, 14));
+        codeEditor.setForeground(Theme.TEXT);
+        codeEditor.setCaretColor(Theme.BLUE);
+        codeEditor.setSelectionColor(Theme.SELECTION);
+        codeEditor.setSelectedTextColor(Theme.TEXT);
 
         SyntaxHighlighter.attach(codeEditor, new SyntaxHighlighter.Palette(
-                foregroundLight,
-                new Color(147, 197, 253),
-                new Color(52, 211, 153),
-                new Color(100, 116, 139),
-                new Color(251, 191, 36)
-        ));
+                Theme.TEXT, Theme.SYN_KEYWORD, Theme.SYN_STRING, Theme.SYN_COMMENT, Theme.SYN_NUMBER));
 
         GrammarModel grammarModel = GrammarModel.getDefault();
         Autocomplete autocomplete = Autocomplete.attach(codeEditor, new Autocomplete.Theme(
-                new Color(8, 36, 59),
-                borderColor,
-                new Color(37, 99, 235),
-                foregroundLight,
-                new Color(147, 197, 253),
-                new Color(148, 163, 184)
-        ), grammarModel);
+                Theme.RAISED, Theme.BORDER, new Color(0x1F6FEB), Theme.TEXT, Theme.BLUE, Theme.MUTED), grammarModel);
         SmartIndent.attach(codeEditor, grammarModel);
 
         codeEditor.setFocusTraversalKeysEnabled(false);
@@ -207,71 +221,56 @@ public class Main extends JFrame {
             }
         });
         codeEditor.addCaretListener(e -> updateCaretLabel());
-
-        JTextArea inputLineNumbers = new JTextArea("1");
-        inputLineNumbers.setBackground(panelDark);
-        inputLineNumbers.setForeground(lineNumberColor);
-        inputLineNumbers.setFont(editorFont); // same font as the editor, so each number lines up with its line
-        inputLineNumbers.setEditable(false);
-        // Rewriting the numbers must not scroll the gutter by itself: it follows the editor's scrolling only.
-        ((javax.swing.text.DefaultCaret) inputLineNumbers.getCaret()).setUpdatePolicy(javax.swing.text.DefaultCaret.NEVER_UPDATE);
-        inputLineNumbers.setBorder(BorderFactory.createEmptyBorder(15, 5, 15, 5));
-
+        // Error marks belong to the text they were found in: editing clears them.
         codeEditor.getDocument().addDocumentListener(new DocumentListener() {
-            public void changedUpdate(DocumentEvent e) {
-                updateLineNumbers();
-            }
-
-            public void insertUpdate(DocumentEvent e) {
-                updateLineNumbers();
-            }
-
-            public void removeUpdate(DocumentEvent e) {
-                updateLineNumbers();
-            }
-
-            private void updateLineNumbers() {
-                String text = codeEditor.getText();
-                int lines = Math.max(1, text.split("\n", -1).length);
-                StringBuilder numbers = new StringBuilder();
-                for (int i = 1; i <= lines; i++) {
-                    numbers.append(i).append("\n");
-                }
-                inputLineNumbers.setText(numbers.toString());
-            }
+            public void insertUpdate(DocumentEvent e) { clearErrorMarks(); }
+            public void removeUpdate(DocumentEvent e) { clearErrorMarks(); }
+            public void changedUpdate(DocumentEvent e) { }
         });
 
-        JScrollPane inputScroll = new JScrollPane(codeEditor);
-        inputScroll.setBorder(null);
-        inputScroll.getViewport().setBackground(panelDark);
-        inputScroll.setRowHeaderView(inputLineNumbers);
-        styleScrollPane(inputScroll, panelDark, highlightColor);
-        inputPanel.add(inputScroll, BorderLayout.CENTER);
+        JScrollPane editorScroll = new JScrollPane(codeEditor);
+        Theme.style(editorScroll, Theme.EDITOR);
+        LineGutter gutter = new LineGutter(editor);
+        gutter.setFont(editorFont);
+        editorScroll.setRowHeaderView(gutter);
+        editorScroll.getRowHeader().setBackground(Theme.EDITOR);
 
-        JPanel consolePanel = new JPanel(new BorderLayout());
-        consolePanel.setBackground(panelDark);
-        consolePanel.setBorder(BorderFactory.createCompoundBorder(
-            BorderFactory.createLineBorder(borderColor, 1),
-            BorderFactory.createEmptyBorder(5, 5, 5, 5)
-        ));
+        fileLabel = new JLabel("Untitled");
+        fileLabel.setFont(Theme.ui(Font.PLAIN, 12.5f));
+        fileLabel.setForeground(Theme.TEXT);
+        fileLabel.setIcon(Theme.icon(Theme.Glyph.FILE, 14, Theme.BLUE));
+        fileLabel.setIconTextGap(8);
+        JPanel editorTab = new JPanel(new FlowLayout(FlowLayout.LEFT, 0, 0));
+        editorTab.setBackground(Theme.EDITOR);
+        editorTab.setBorder(BorderFactory.createCompoundBorder(
+                BorderFactory.createMatteBorder(2, 0, 0, 0, Theme.BLUE),
+                BorderFactory.createEmptyBorder(7, 14, 7, 18)));
+        editorTab.add(fileLabel);
+        JPanel editorTabs = new JPanel(new BorderLayout());
+        editorTabs.setBackground(Theme.PANEL);
+        editorTabs.setBorder(BorderFactory.createMatteBorder(0, 0, 1, 0, Theme.BORDER));
+        editorTabs.add(editorTab, BorderLayout.WEST);
+        JLabel shortcuts = new JLabel("Ctrl+Enter run   ·   Ctrl+Space suggestions   ·   Ctrl+E examples   ");
+        shortcuts.setFont(Theme.ui(Font.PLAIN, 11.5f));
+        shortcuts.setForeground(Theme.FAINT);
+        editorTabs.add(shortcuts, BorderLayout.EAST);
 
-        JLabel consoleLabel = new JLabel("Console Output");
-        consoleLabel.setForeground(highlightColor);
-        consoleLabel.setFont(new Font("Segoe UI", Font.BOLD, 13));
-        consoleLabel.setBorder(BorderFactory.createEmptyBorder(0, 5, 5, 0));
-        consolePanel.add(consoleLabel, BorderLayout.NORTH);
+        JPanel editorPanel = new JPanel(new BorderLayout());
+        editorPanel.setBackground(Theme.EDITOR);
+        editorPanel.add(editorTabs, BorderLayout.NORTH);
+        editorPanel.add(editorScroll, BorderLayout.CENTER);
 
-        consoleArea = new JTextArea(15, 50);
-        consoleArea.setFont(resolveMonospaceFont(14));
-        consoleArea.setMargin(new Insets(15, 15, 15, 15));
+        // ---------------------------------------------------------------- output and problems
+        consoleArea = new JTextArea(12, 50);
+        consoleArea.setFont(Theme.mono(13.5f));
+        consoleArea.setMargin(new Insets(10, 16, 10, 16));
         consoleArea.setLineWrap(true);
         consoleArea.setWrapStyleWord(true);
-        consoleArea.setBackground(panelDark);
-        consoleArea.setForeground(foregroundLight);
-        consoleArea.setCaretColor(highlightColor);
-        consoleArea.setSelectionColor(new Color(53, 72, 94));
-        consoleArea.setSelectedTextColor(foregroundLight);
-
+        consoleArea.setBackground(Theme.PANEL);
+        consoleArea.setForeground(new Color(0xD1D9E0));
+        consoleArea.setCaretColor(Theme.BLUE);
+        consoleArea.setSelectionColor(Theme.SELECTION);
+        consoleArea.setSelectedTextColor(Theme.TEXT);
         consoleArea.setEditable(false);
         ((AbstractDocument) consoleArea.getDocument()).setDocumentFilter(new DocumentFilter() {
             @Override
@@ -296,13 +295,11 @@ public class Main extends JFrame {
                 }
             }
         });
-
         consoleArea.addCaretListener(e -> {
             if (consoleArea.getCaretPosition() < inputStart) {
                 SwingUtilities.invokeLater(() -> consoleArea.setCaretPosition(inputStart));
             }
         });
-
         consoleArea.addMouseListener(new MouseAdapter() {
             @Override
             public void mousePressed(MouseEvent e) {
@@ -311,7 +308,6 @@ public class Main extends JFrame {
                 }
             }
         });
-
         consoleArea.addKeyListener(new KeyAdapter() {
             @Override
             public void keyPressed(KeyEvent e) {
@@ -329,97 +325,112 @@ public class Main extends JFrame {
                 }
             }
         });
-
-        JTextArea consoleLineNumbers = new JTextArea("1");
-        consoleLineNumbers.setBackground(panelDark);
-        consoleLineNumbers.setForeground(lineNumberColor);
-        consoleLineNumbers.setFont(consoleArea.getFont());
-        consoleLineNumbers.setEditable(false);
-        ((javax.swing.text.DefaultCaret) consoleLineNumbers.getCaret()).setUpdatePolicy(javax.swing.text.DefaultCaret.NEVER_UPDATE);
-        consoleLineNumbers.setBorder(BorderFactory.createEmptyBorder(15, 5, 15, 5));
-
-        consoleArea.getDocument().addDocumentListener(new DocumentListener() {
-            public void changedUpdate(DocumentEvent e) { updateLineNumbers(); }
-            public void insertUpdate(DocumentEvent e) { updateLineNumbers(); }
-            public void removeUpdate(DocumentEvent e) { updateLineNumbers(); }
-
-            private void updateLineNumbers() {
-                String text = consoleArea.getText();
-                int lines = text.split("\n").length;
-                StringBuilder numbers = new StringBuilder();
-                for (int i = 1; i <= lines; i++) {
-                    numbers.append(i).append("\n");
-                }
-                consoleLineNumbers.setText(numbers.toString());
-            }
-        });
-
         JScrollPane consoleScroll = new JScrollPane(consoleArea);
-        consoleScroll.setBorder(null);
-        consoleScroll.getViewport().setBackground(panelDark);
-        consoleScroll.setRowHeaderView(consoleLineNumbers);
-        styleScrollPane(consoleScroll, panelDark, highlightColor);
-        consolePanel.add(consoleScroll, BorderLayout.CENTER);
+        Theme.style(consoleScroll, Theme.PANEL);
 
-        JSplitPane splitPane = new JSplitPane(JSplitPane.VERTICAL_SPLIT, inputPanel, consolePanel);
-        splitPane.setContinuousLayout(true);
-        splitPane.setDividerLocation(400);
-        splitPane.setDividerSize(6);
-        splitPane.setUI(new BasicSplitPaneUI() {
+        problemsList = new JList<>(problemsModel);
+        problemsList.setBackground(Theme.PANEL);
+        problemsList.setCellRenderer(new ProblemRenderer());
+        problemsList.setCursor(Cursor.getPredefinedCursor(Cursor.HAND_CURSOR));
+        problemsList.addMouseListener(new MouseAdapter() {
             @Override
-            public BasicSplitPaneDivider createDefaultDivider() {
-                return new BasicSplitPaneDivider(this) {
-                    @Override
-                    public void paint(Graphics g) {
-                        g.setColor(borderColor);
-                        g.fillRect(0, 0, getWidth(), getHeight());
-                        g.setColor(highlightColor);
-                        if (getOrientation() == JSplitPane.VERTICAL_SPLIT) {
-                            g.fillRect(0, getHeight()/2 - 1, getWidth(), 2);
-                        } else {
-                            g.fillRect(getWidth()/2 - 1, 0, 2, getHeight());
-                        }
+            public void mouseClicked(MouseEvent e) {
+                int i = problemsList.locationToIndex(e.getPoint());
+                if (i >= 0 && problemsList.getCellBounds(i, i).contains(e.getPoint())) {
+                    CompileError.Problem p = problemsModel.get(i);
+                    if (p.line() > 0) {
+                        scrollToEditorLine(p.line());
                     }
-                };
+                }
             }
         });
+        JScrollPane problemsScroll = new JScrollPane(problemsList);
+        Theme.style(problemsScroll, Theme.PANEL);
 
-        fileLabel = new JLabel("Untitled");
-        fileLabel.setForeground(lineNumberColor);
-        fileLabel.setFont(new Font("Segoe UI", Font.PLAIN, 11));
-        fileLabel.setBorder(BorderFactory.createEmptyBorder(0, 8, 0, 0));
+        bottomCards = new JPanel(new CardLayout());
+        bottomCards.add(consoleScroll, "output");
+        bottomCards.add(problemsScroll, "problems");
 
-        caretLabel = new JLabel("Ln 1, Col 1");
-        caretLabel.setForeground(lineNumberColor);
-        caretLabel.setFont(new Font("Segoe UI", Font.PLAIN, 11));
-        caretLabel.setBorder(BorderFactory.createEmptyBorder(0, 18, 0, 0));
+        outputTab = new Theme.Segment("Output");
+        problemsTab = new Theme.Segment("Problems");
+        outputTab.setTabStyle(true);
+        problemsTab.setTabStyle(true);
+        ButtonGroup bottomTabs = new ButtonGroup();
+        bottomTabs.add(outputTab);
+        bottomTabs.add(problemsTab);
+        outputTab.setSelected(true);
+        outputTab.addActionListener(e -> showBottom("output"));
+        problemsTab.addActionListener(e -> showBottom("problems"));
 
+        JPanel bottomHeader = new JPanel(new BorderLayout());
+        bottomHeader.setBackground(Theme.PANEL);
+        bottomHeader.setBorder(BorderFactory.createCompoundBorder(
+                BorderFactory.createMatteBorder(1, 0, 1, 0, Theme.BORDER),
+                BorderFactory.createEmptyBorder(3, 8, 3, 8)));
+        JPanel tabRow = new JPanel(new FlowLayout(FlowLayout.LEFT, 2, 0));
+        tabRow.setOpaque(false);
+        tabRow.add(outputTab);
+        tabRow.add(problemsTab);
+        bottomHeader.add(tabRow, BorderLayout.WEST);
+        JPanel consoleActions = new JPanel(new FlowLayout(FlowLayout.RIGHT, 2, 0));
+        consoleActions.setOpaque(false);
+        consoleActions.add(copyConsoleButton);
+        consoleActions.add(clearConsoleButton);
+        bottomHeader.add(consoleActions, BorderLayout.EAST);
+
+        JPanel bottomPanel = new JPanel(new BorderLayout());
+        bottomPanel.setBackground(Theme.PANEL);
+        bottomPanel.add(bottomHeader, BorderLayout.NORTH);
+        bottomPanel.add(bottomCards, BorderLayout.CENTER);
+
+        // ---------------------------------------------------------------- sidebar and layout
+        explorer = new ExplorerPanel(examplesDirectory(), this::loadExampleByName);
+        explorer.setPreferredSize(new Dimension(236, 400));
+        explorer.setBorder(BorderFactory.createMatteBorder(0, 0, 0, 1, Theme.BORDER));
+
+        JSplitPane editorAndOutput = Theme.split(JSplitPane.VERTICAL_SPLIT, editorPanel, bottomPanel);
+        editorAndOutput.setResizeWeight(0.66);
+        editorAndOutput.setDividerLocation(430);
+        JSplitPane main = Theme.split(JSplitPane.HORIZONTAL_SPLIT, explorer, editorAndOutput);
+        main.setDividerLocation(236);
+        root.add(main, BorderLayout.CENTER);
+
+        // ---------------------------------------------------------------- status bar
+        statusDot = new Theme.Dot();
         statusLabel = new JLabel("Ready");
-        statusLabel.setForeground(foregroundLight);
-        statusLabel.setFont(new Font("Segoe UI", Font.PLAIN, 11));
-        statusLabel.setBorder(BorderFactory.createEmptyBorder(0, 0, 0, 8));
+        statusLabel.setFont(Theme.ui(Font.PLAIN, 12f));
+        statusLabel.setForeground(Theme.TEXT);
+        caretLabel = new JLabel("Ln 1, Col 1");
+        engineStatusLabel = new JLabel("Interpreter");
+        JLabel javaLabel = new JLabel("Java " + Runtime.version().feature());
+        JLabel grammarLabel = new JLabel("Grammar: LL(1)");
+        for (JLabel l : new JLabel[]{caretLabel, engineStatusLabel, javaLabel, grammarLabel}) {
+            l.setFont(Theme.ui(Font.PLAIN, 12f));
+            l.setForeground(Theme.MUTED);
+        }
+        engineStatusLabel.setIcon(Theme.icon(Theme.Glyph.CHIP, 13, Theme.VIOLET));
+        engineStatusLabel.setIconTextGap(6);
 
+        JPanel statusLeft = new JPanel(new FlowLayout(FlowLayout.LEFT, 8, 0));
+        statusLeft.setOpaque(false);
+        statusLeft.add(statusDot);
+        statusLeft.add(statusLabel);
+        JPanel statusRight = new JPanel(new FlowLayout(FlowLayout.RIGHT, 18, 0));
+        statusRight.setOpaque(false);
+        statusRight.add(grammarLabel);
+        statusRight.add(engineStatusLabel);
+        statusRight.add(caretLabel);
+        statusRight.add(javaLabel);
         JPanel statusBar = new JPanel(new BorderLayout());
-        statusBar.setBackground(backgroundDark);
+        statusBar.setBackground(Theme.HEADER);
         statusBar.setBorder(BorderFactory.createCompoundBorder(
-                BorderFactory.createMatteBorder(1, 0, 0, 0, borderColor),
-                BorderFactory.createEmptyBorder(6, 0, 0, 0)
-        ));
-        statusBar.add(fileLabel, BorderLayout.WEST);
-        statusBar.add(caretLabel, BorderLayout.CENTER);
-        statusBar.add(statusLabel, BorderLayout.EAST);
+                BorderFactory.createMatteBorder(1, 0, 0, 0, Theme.BORDER),
+                BorderFactory.createEmptyBorder(6, 8, 6, 6)));
+        statusBar.add(statusLeft, BorderLayout.WEST);
+        statusBar.add(statusRight, BorderLayout.EAST);
+        root.add(statusBar, BorderLayout.SOUTH);
 
-        JPanel topPanel = new JPanel();
-        topPanel.setLayout(new BoxLayout(topPanel, BoxLayout.Y_AXIS));
-        topPanel.setBackground(backgroundDark);
-        buttonPanel.setAlignmentX(Component.LEFT_ALIGNMENT);
-        toolsPanel.setAlignmentX(Component.LEFT_ALIGNMENT);
-        topPanel.add(buttonPanel);
-        topPanel.add(toolsPanel);
-        contentPane.add(topPanel, BorderLayout.NORTH);
-        contentPane.add(splitPane, BorderLayout.CENTER);
-        contentPane.add(statusBar, BorderLayout.SOUTH);
-
+        // ---------------------------------------------------------------- actions
         runButton.addActionListener((ActionEvent e) -> runCode());
         clearButton.addActionListener((ActionEvent e) -> {
             codeEditor.setText("");
@@ -433,29 +444,8 @@ public class Main extends JFrame {
         parseButton.addActionListener((ActionEvent e) -> showParseTree());
         treeButton.addActionListener((ActionEvent e) -> showSyntaxTreeWindow());
         examplesButton.addActionListener((ActionEvent e) -> showExamplesDialog());
-        codeEditor.getInputMap().put(KeyStroke.getKeyStroke("control E"), "examples");
-        codeEditor.getActionMap().put("examples", new AbstractAction() {
-            @Override
-            public void actionPerformed(ActionEvent e) {
-                showExamplesDialog();
-            }
-        });
         bytecodeButton.addActionListener((ActionEvent e) -> showBytecode());
         grammarButton.addActionListener((ActionEvent e) -> showGrammarWindow());
-        codeEditor.getInputMap().put(KeyStroke.getKeyStroke("control shift T"), "tree");
-        codeEditor.getActionMap().put("tree", new AbstractAction() {
-            @Override
-            public void actionPerformed(ActionEvent e) {
-                showSyntaxTreeWindow();
-            }
-        });
-        codeEditor.getInputMap().put(KeyStroke.getKeyStroke("control shift B"), "bytecode");
-        codeEditor.getActionMap().put("bytecode", new AbstractAction() {
-            @Override
-            public void actionPerformed(ActionEvent e) {
-                showBytecode();
-            }
-        });
         copyConsoleButton.addActionListener((ActionEvent e) -> copyConsoleToClipboard());
         clearConsoleButton.addActionListener((ActionEvent e) -> clearConsoleOutput());
         examplesCombo.addActionListener(e -> {
@@ -467,102 +457,89 @@ public class Main extends JFrame {
             examplesCombo.setSelectedIndex(0);
         });
 
-        codeEditor.getInputMap().put(KeyStroke.getKeyStroke("control ENTER"), "run");
-        codeEditor.getActionMap().put("run", new AbstractAction() {
-            @Override
-            public void actionPerformed(ActionEvent e) {
-                runCode();
-            }
-        });
-        codeEditor.getInputMap().put(KeyStroke.getKeyStroke("control S"), "save");
-        codeEditor.getActionMap().put("save", new AbstractAction() {
-            @Override
-            public void actionPerformed(ActionEvent e) {
-                saveToDisk(false);
-            }
-        });
-        codeEditor.getInputMap().put(KeyStroke.getKeyStroke("control shift L"), "lex");
-        codeEditor.getActionMap().put("lex", new AbstractAction() {
-            @Override
-            public void actionPerformed(ActionEvent e) {
-                showLexerTokens();
-            }
-        });
-        codeEditor.getInputMap().put(KeyStroke.getKeyStroke("control shift P"), "parse");
-        codeEditor.getActionMap().put("parse", new AbstractAction() {
-            @Override
-            public void actionPerformed(ActionEvent e) {
-                showParseTree();
-            }
-        });
+        bindKey("control ENTER", "run", this::runCode);
+        bindKey("control S", "save", () -> saveToDisk(false));
+        bindKey("control shift L", "lex", this::showLexerTokens);
+        bindKey("control shift P", "parse", this::showParseTree);
+        bindKey("control shift T", "tree", this::showSyntaxTreeWindow);
+        bindKey("control shift B", "bytecode", this::showBytecode);
+        bindKey("control E", "examples", this::showExamplesDialog);
 
         codeEditor.setText(defaultStarterProgram());
+        codeEditor.setCaretPosition(0);
         updateCaretLabel();
-        setStatus("Loaded starter program — Run or pick an example", false);
+        setStatus("Ready — pick an example on the left, or press Ctrl+Enter to run", false);
 
+        setLocationRelativeTo(null);
         setVisible(true);
     }
 
-    private void styleButton(JButton button, Color buttonColor, Color hoverColor) {
-        button.setBackground(buttonColor);
-        button.setForeground(Color.WHITE);
-        button.setFont(new Font("Segoe UI", Font.BOLD, 13));
-        button.setFocusPainted(false);
-        button.setBorder(BorderFactory.createEmptyBorder(8, 16, 8, 16));
-        button.setCursor(new Cursor(Cursor.HAND_CURSOR));
-        int textWidth = button.getFontMetrics(button.getFont()).stringWidth(button.getText());
-        button.setPreferredSize(new Dimension(Math.max(90, textWidth + 34), 32));
-
-        button.addMouseListener(new MouseAdapter() {
+    private void bindKey(String keyStroke, String name, Runnable action) {
+        codeEditor.getInputMap().put(KeyStroke.getKeyStroke(keyStroke), name);
+        codeEditor.getActionMap().put(name, new AbstractAction() {
             @Override
-            public void mouseEntered(MouseEvent e) {
-                button.setBackground(hoverColor);
-                button.setBorder(BorderFactory.createCompoundBorder(
-                    BorderFactory.createLineBorder(new Color(255, 255, 255, 50), 1),
-                    BorderFactory.createEmptyBorder(7, 15, 7, 15)
-                ));
-            }
-
-            @Override
-            public void mouseExited(MouseEvent e) {
-                button.setBackground(buttonColor);
-                button.setBorder(BorderFactory.createEmptyBorder(8, 16, 8, 16));
-            }
-
-            @Override
-            public void mousePressed(MouseEvent e) {
-                button.setBackground(hoverColor.darker());
-            }
-
-            @Override
-            public void mouseReleased(MouseEvent e) {
-                button.setBackground(hoverColor);
+            public void actionPerformed(ActionEvent e) {
+                action.run();
             }
         });
     }
 
-    private void styleScrollPane(JScrollPane scrollPane, Color backgroundColor, Color highlightColor) {
-        scrollPane.setBackground(backgroundColor);
-        scrollPane.getVerticalScrollBar().setUI(new BasicScrollBarUI() {
-            @Override
-            protected void configureScrollBarColors() {
-                this.thumbColor = highlightColor;
-                this.trackColor = backgroundColor;
-                this.thumbDarkShadowColor = highlightColor;
-                this.thumbLightShadowColor = highlightColor;
-                this.thumbHighlightColor = highlightColor;
+    // ---------------------------------------------------------------- output / problems panel
+
+    private void showBottom(String card) {
+        ((CardLayout) bottomCards.getLayout()).show(bottomCards, card);
+        (card.equals("problems") ? problemsTab : outputTab).setSelected(true);
+    }
+
+    /** Lists errors in the Problems tab and marks their lines in the editor. */
+    private void showProblems(List<CompileError.Problem> problems) {
+        problemsModel.clear();
+        java.util.Map<Integer, String> marks = new java.util.LinkedHashMap<>();
+        for (CompileError.Problem p : problems) {
+            problemsModel.addElement(p);
+            if (p.line() > 0) {
+                marks.putIfAbsent(p.line(), p.message());
             }
-        });
-        scrollPane.getHorizontalScrollBar().setUI(new BasicScrollBarUI() {
-            @Override
-            protected void configureScrollBarColors() {
-                this.thumbColor = highlightColor;
-                this.trackColor = backgroundColor;
-                this.thumbDarkShadowColor = highlightColor;
-                this.thumbLightShadowColor = highlightColor;
-                this.thumbHighlightColor = highlightColor;
-            }
-        });
+        }
+        ((CodeEditorPane) codeEditor).setErrorLines(marks);
+        problemsTab.setText(problems.isEmpty() ? "Problems" : "Problems  " + problems.size());
+        problemsTab.setBadge(!problems.isEmpty());
+    }
+
+    private void clearErrorMarks() {
+        CodeEditorPane editor = (CodeEditorPane) codeEditor;
+        if (!editor.errorLines().isEmpty()) {
+            editor.setErrorLines(java.util.Map.of());
+        }
+    }
+
+    /** One problem in the list: a red mark, the line number and the message. */
+    private static final class ProblemRenderer extends JPanel implements ListCellRenderer<CompileError.Problem> {
+        private final JLabel line = new JLabel();
+        private final JLabel message = new JLabel();
+
+        ProblemRenderer() {
+            super(new BorderLayout(10, 0));
+            setBorder(BorderFactory.createEmptyBorder(6, 16, 6, 16));
+            line.setIcon(Theme.icon(Theme.Glyph.WARN, 14, Theme.RED));
+            line.setIconTextGap(8);
+            line.setFont(Theme.ui(Font.PLAIN, 12.5f));
+            line.setForeground(Theme.MUTED);
+            line.setPreferredSize(new Dimension(96, 20));
+            message.setFont(Theme.ui(Font.PLAIN, 13f));
+            message.setForeground(Theme.TEXT);
+            add(line, BorderLayout.WEST);
+            add(message, BorderLayout.CENTER);
+        }
+
+        @Override
+        public Component getListCellRendererComponent(JList<? extends CompileError.Problem> list, CompileError.Problem p,
+                                                      int index, boolean selected, boolean focus) {
+            line.setText(p.line() > 0 ? "Line " + p.line() : "Run time");
+            message.setText(p.message());
+            setBackground(selected ? Theme.RAISED : Theme.PANEL);
+            return this;
+        }
     }
 
     private Font resolveMonospaceFont(int size) {
@@ -594,6 +571,7 @@ public class Main extends JFrame {
     }
 
     private void showLexerTokens() {
+        showBottom("output");
         String code = codeEditor.getText();
         if (code.isEmpty()) {
             setStatus("Nothing to lex", true);
@@ -619,10 +597,13 @@ public class Main extends JFrame {
         } catch (Exception ex) {
             consoleArea.setText("Lex error: " + ErrorMessages.friendly(ex) + "\n");
             setStatus("Lexer failed", true);
+            Integer lexLine = ErrorMessages.parseLineNumber(ErrorMessages.friendly(ex));
+            showProblems(List.of(new CompileError.Problem(lexLine == null ? 0 : lexLine, ErrorMessages.friendly(ex))));
         }
     }
 
     private void showParseTree() {
+        showBottom("output");
         String code = codeEditor.getText();
         if (code.isEmpty()) {
             setStatus("Nothing to parse", true);
@@ -640,6 +621,7 @@ public class Main extends JFrame {
             consoleArea.setText("Parse error: " + ErrorMessages.friendly(ex) + "\n");
             setStatus("Parse failed", true);
             Integer line = ErrorMessages.parseLineNumber(ErrorMessages.friendly(ex));
+            showProblems(List.of(new CompileError.Problem(line == null ? 0 : line, ErrorMessages.friendly(ex))));
             if (line != null) {
                 scrollToEditorLine(line);
             }
@@ -665,7 +647,9 @@ public class Main extends JFrame {
 
     private void setStatus(String text, boolean isError) {
         statusLabel.setText(text);
-        statusLabel.setForeground(isError ? new Color(248, 113, 113) : new Color(226, 232, 240));
+        statusLabel.setForeground(isError ? new Color(0xFF938A) : Theme.TEXT);
+        boolean working = text.startsWith("Running") || text.startsWith("Stopping");
+        statusDot.setColor(isError ? Theme.RED : working ? Theme.AMBER : Theme.GREEN);
     }
 
     private void setBusy(boolean busy) {
@@ -680,6 +664,11 @@ public class Main extends JFrame {
         examplesButton.setEnabled(!busy);
         bytecodeButton.setEnabled(!busy);
         engineCombo.setEnabled(!busy);
+        grammarButton.setEnabled(!busy);
+        for (Component c : engineSwitch.getComponents()) {
+            c.setEnabled(!busy);
+        }
+        stopButton.setEnabled(busy);
     }
 
     /** Sends program output to the console in whole chunks, decoding UTF-8 correctly. */
@@ -741,6 +730,7 @@ public class Main extends JFrame {
     }
 
     private void showBytecode() {
+        showBottom("output");
         String code = codeEditor.getText();
         if (code.isBlank()) {
             setStatus("Nothing to compile", true);
@@ -774,6 +764,8 @@ public class Main extends JFrame {
         int count = ex.problems().size();
         setStatus(count == 1 ? "Error at line " + ex.firstLine() : count + " errors — first at line " + ex.firstLine(), true);
         scrollToEditorLine(ex.firstLine());
+        showProblems(ex.problems());
+        showBottom("problems");
     }
 
     private Path examplesDirectory() {
@@ -817,7 +809,9 @@ public class Main extends JFrame {
             codeEditor.setCaretPosition(0);
             updateCaretLabel();
             currentFile = null;
-            fileLabel.setText("Example: " + fileName);
+            fileLabel.setText(fileName);
+            explorer.setOpenFile(fileName);
+            showProblems(List.of());
             setStatus("Loaded " + fileName, false);
         } catch (IOException ex) {
             setStatus("Could not load example: " + ex.getMessage(), true);
@@ -848,6 +842,7 @@ public class Main extends JFrame {
             updateCaretLabel();
             currentFile = file;
             fileLabel.setText(file.getName());
+            explorer.setOpenFile(null);
             setStatus("Opened " + file.getName(), false);
         } catch (IOException ex) {
             setStatus("Open failed: " + ex.getMessage(), true);
@@ -872,6 +867,7 @@ public class Main extends JFrame {
         try {
             Files.writeString(currentFile.toPath(), codeEditor.getText(), StandardCharsets.UTF_8);
             fileLabel.setText(currentFile.getName());
+            explorer.setOpenFile(null);
             setStatus("Saved " + currentFile.getName(), false);
         } catch (IOException ex) {
             setStatus("Save failed: " + ex.getMessage(), true);
@@ -888,6 +884,8 @@ public class Main extends JFrame {
 
         Main.headless = false;
         haltRunningThread();
+        showProblems(List.of());
+        showBottom("output");
         consoleArea.setText("");
         inputStart = 0;
         setBusy(true);
@@ -927,15 +925,9 @@ public class Main extends JFrame {
                     setStatus("Stopped", false);
                 });
             } catch (CompileError ex) {
-                int count = ex.problems().size();
-                int first = ex.firstLine();
                 SwingUtilities.invokeLater(() -> {
-                    consoleArea.setText(ex.getMessage() + "\n");
-                    consoleArea.setEditable(false);
                     setBusy(false);
-                    setStatus(count == 1 ? "Error at line " + first
-                            : count + " errors — first at line " + first, true);
-                    scrollToEditorLine(first);
+                    showCompileErrors(ex);
                 });
             } catch (StackOverflowError ex) {
                 SwingUtilities.invokeLater(() -> {
@@ -943,6 +935,7 @@ public class Main extends JFrame {
                     consoleArea.setEditable(false);
                     setBusy(false);
                     setStatus("Runtime error: recursion too deep", true);
+                    showProblems(List.of(new CompileError.Problem(0, "Too many nested calls (infinite recursion?)")));
                 });
             } catch (Exception ex) {
                 String msg = ErrorMessages.friendly(ex);
@@ -957,6 +950,7 @@ public class Main extends JFrame {
                     } else {
                         setStatus("Runtime error", true);
                     }
+                    showProblems(List.of(new CompileError.Problem(line == null ? 0 : line, msg)));
                 });
             } finally {
                 System.setOut(originalOut);
