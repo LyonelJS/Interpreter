@@ -1,17 +1,17 @@
+import java.util.LinkedHashMap;
 import java.util.Map;
-import java.util.HashMap;
-import java.util.List;
 
+/** A class: its methods and the default values of its fields. */
 public class ClassValue {
     public final String name;
-    private final Map<String, Function> methods = new HashMap<>();
-    public final Map<String, Object> fields = new HashMap<>();
+    private final Map<String, UserFunction> methods = new LinkedHashMap<>();
+    public final Map<String, Object> fields = new LinkedHashMap<>();
 
     public ClassValue(String name) {
         this.name = name;
     }
 
-    public void defineMethod(String name, Function method) {
+    public void defineMethod(String name, UserFunction method) {
         methods.put(name, method);
     }
 
@@ -19,19 +19,7 @@ public class ClassValue {
         fields.put(name, value);
     }
 
-    public Instance instantiate(List<Object> arguments, Interpreter interpreter) {
-        Instance instance = new Instance(this);
-        Function initializer = methods.get("init");
-        if (!arguments.isEmpty() && initializer == null) {
-            throw new RuntimeException("Constructor arguments provided, but no initializer ('init') defined for class: " + name);
-        }
-        if (initializer != null) {
-            initializer.call(interpreter, arguments, instance);
-        }
-        return instance;
-    }
-
-    public Function findMethod(String name) {
+    public UserFunction findMethod(String name) {
         return methods.get(name);
     }
 }

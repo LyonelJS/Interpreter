@@ -83,15 +83,26 @@ public final class GrammarModel {
         this.equalityOperators = extractRuleTerminals(rules.get("equality"), List.of("==", "!="));
         this.comparisonOperators = extractRuleTerminals(rules.get("comparison"), List.of(">", ">=", "<", "<=", "in"));
         this.logicOperators = mergeDistinct(
-                extractRuleTerminals(rules.get("logic_and"), List.of("and")),
-                extractRuleTerminals(rules.get("logic_or"), List.of("or"))
+                extractRuleTerminals(firstRule(rules, "logic_and", "and_expr"), List.of("and")),
+                extractRuleTerminals(firstRule(rules, "logic_or", "or_expr"), List.of("or"))
         );
         this.arithmeticOperators = mergeDistinct(
                 extractRuleTerminals(rules.get("term"), List.of("+", "-")),
                 extractRuleTerminals(rules.get("factor"), List.of("*", "/", "%"))
         );
-        this.assignmentOperators = extractRuleTerminals(rules.get("assign_stmt"), List.of("=", "+=", "-=", "*=", "/="));
+        this.assignmentOperators = extractRuleTerminals(firstRule(rules, "assign_stmt", "assign_op"), List.of("=", "+=", "-=", "*=", "/="));
         this.statementKeywords = deriveStatementKeywords(rules);
+    }
+
+    /** The first of these rule names that the grammar defines (rule names changed between grammar versions). */
+    private static Node firstRule(Map<String, Node> rules, String... names) {
+        for (String name : names) {
+            Node n = rules.get(name);
+            if (n != null) {
+                return n;
+            }
+        }
+        return null;
     }
 
     public static GrammarModel getDefault() {
@@ -232,6 +243,7 @@ public final class GrammarModel {
         Path cwd = Path.of(System.getProperty("user.dir")).toAbsolutePath().normalize();
         List<Path> candidates = List.of(
                 cwd.resolve("grammar").resolve("DSL.ebnf"),
+                cwd.resolve("Interpreter Test2").resolve("grammar").resolve("DSL.ebnf"),
                 cwd.getParent() != null ? cwd.getParent().resolve("grammar").resolve("DSL.ebnf") : cwd,
                 cwd.resolve("Interpreter").resolve("Interpreter Test2").resolve("grammar").resolve("DSL.ebnf")
         );
@@ -327,18 +339,52 @@ public final class GrammarModel {
         Set<String> out = new LinkedHashSet<>();
         Node stmt = rules.get("statement");
         if (stmt != null) {
-            for (String ref : collectNonTermRefs(stmt)) {
-                Node target = rules.get(ref);
-                if (target != null) {
-                    collectLeadingKeywords(target, out);
+            collectStatementKeywords(rules, stmt, new HashSet<>(), out);
+        }
+        for (String name : List.of("else_chain", "else_part")) {
+            Node elseRule = rules.get(name);
+            if (elseRule != null) {
+                collectLeadingKeywords(elseRule, out);
+            }
+        }
+        if (!out.isEmpty() && rules.containsKey("else_part")) {
+            out.add("else if"); // written as the ELSE_IF token in the grammar
+        }
+        return List.copyOf(out);
+    }
+
+    /**
+     * Keywords that can start a statement: follows rule references (statement -> simple_stmt ->
+     * print_stmt ...) and keyword groups such as ( "def" | "function" ).
+     */
+    private static void collectStatementKeywords(Map<String, Node> rules, Node node, Set<String> visited, Set<String> out) {
+        if (node instanceof Alt alt) {
+            for (Node opt : alt.options()) {
+                collectStatementKeywords(rules, opt, visited, out);
+            }
+        } else if (node instanceof NonTerm nt) {
+            if (nt.name().equals("expression")) {
+                return; // keywords inside expressions (not, true, false) do not start statements
+            }
+            Node target = rules.get(nt.name());
+            if (target != null && visited.add(nt.name())) {
+                collectStatementKeywords(rules, target, visited, out);
+            }
+        } else if (node instanceof Term t) {
+            if (isKeywordText(t.literal())) {
+                out.add(t.literal());
+            }
+        } else if (node instanceof Seq seq && !seq.items().isEmpty()) {
+            String kw = extractLeadingKeywordSequence(seq.items());
+            if (kw != null) {
+                out.add(kw);
+            } else {
+                Node first = seq.items().get(0);
+                if (first instanceof NonTerm || first instanceof Alt) {
+                    collectStatementKeywords(rules, first, visited, out);
                 }
             }
         }
-        Node elseChain = rules.get("else_chain");
-        if (elseChain != null) {
-            collectLeadingKeywords(elseChain, out);
-        }
-        return List.copyOf(out);
     }
 
     private static void collectLeadingKeywords(Node node, Set<String> out) {

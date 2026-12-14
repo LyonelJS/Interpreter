@@ -1,0 +1,6 @@
+( [ ] )   balanced? true
+( [ ) ]   balanced? false
+( ( )     balanced? false
+top: 3
+popped: 3
+remaining: [1, 2]

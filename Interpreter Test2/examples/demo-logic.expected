@@ -1,0 +1,17 @@
+value 4
+value 9
+value 7
+stopped at index 3
+false and ...:
+  checking left
+false
+true or ...:
+  checking left
+true
+true and ...:
+  checking left
+  checking right
+true
+true
+true
+true

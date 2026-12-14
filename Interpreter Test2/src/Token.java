@@ -14,6 +14,7 @@ public class Token {
         this.type = type;
         this.value = value;
         this.line = line;
+        this.indentLevel = -1;
     }
     public Token(TokenType type, String value, int line, int indentLevel) {
         this.type = type;
@@ -25,7 +26,7 @@ public class Token {
     @Override
     public String toString() {
         if (indentLevel >= 0) {
-            return "Token(" + type + ", '" + value + "', line=" + line + "', indent=" + indentLevel + ")";
+            return "Token(" + type + ", '" + value + "', line=" + line + ", indent=" + indentLevel + ")";
         }
         return "Token(" + type + ", '" + value + "', line=" + line + ")";
     }

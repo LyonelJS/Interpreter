@@ -37,7 +37,19 @@ public class RunTests {
             paths.filter(p -> p.toString().endsWith(".dsl"))
                     .filter(p -> !p.getFileName().toString().startsWith("manual_"))
                     .sorted()
-                    .forEach(p -> results.add(runOne(p)));
+                    .forEach(p -> {
+                        for (HeadlessRun.Engine engine : HeadlessRun.Engine.values()) {
+                            results.add(runOne(p, engine));
+                        }
+                    });
+        }
+        // The grammar file itself must stay LL(1).
+        try {
+            GrammarAnalyzer grammar = GrammarAnalyzer.analyzeFile(GrammarAnalyzer.locateGrammar());
+            results.add(new Result(String.format("%-28s %s", "grammar/DSL.ebnf", "[LL(1) check]"),
+                    grammar.isLL1(), grammar.summary()));
+        } catch (Exception e) {
+            results.add(new Result("grammar/DSL.ebnf [LL(1) check]", false, e.toString()));
         }
         int passed = 0;
         for (Result r : results) {
@@ -55,8 +67,9 @@ public class RunTests {
         }
     }
 
-    private static Result runOne(Path dslFile) {
-        String name = dslFile.getFileName().toString();
+    private static Result runOne(Path dslFile, HeadlessRun.Engine engine) {
+        String name = String.format("%-28s %s", dslFile.getFileName(),
+                engine == HeadlessRun.Engine.VM ? "[bytecode VM]" : "[interpreter]");
         try {
             Path expectedFile = Path.of(dslFile.toString().replace(".dsl", ".expected"));
             if (!Files.exists(expectedFile)) {
@@ -76,7 +89,17 @@ public class RunTests {
             try {
                 System.setOut(new PrintStream(capture, true, StandardCharsets.UTF_8));
                 System.setIn(new ByteArrayInputStream(stdinBytes));
-                HeadlessRun.runSource(code);
+                try {
+                    HeadlessRun.runSource(code, engine);
+                } catch (CompileError | ExecutionCancelled e) {
+                    throw e;
+                } catch (RuntimeException e) {
+                    // Runtime errors are part of the expected output for error-* tests.
+                    System.out.println(e.getMessage());
+                }
+            } catch (CompileError e) {
+                // Programs with mistakes: the expected output is the error list.
+                System.out.println(e.getMessage());
             } finally {
                 System.setOut(oldOut);
                 System.setIn(oldIn);

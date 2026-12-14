@@ -1,381 +1,159 @@
-import java.util.List;
 import java.util.ArrayList;
+import java.util.List;
 
+/**
+ * Tree-walking interpreter: executes the syntax tree directly.
+ * {@link #evaluate} picks the code for each node by its kind and recursively evaluates
+ * the node's children (syntax-directed interpretation). Operations shared with the
+ * bytecode {@link VM} live in {@link Ops}.
+ *
+ * <p>Scoping: each function call gets its own scope; if/while/for blocks do not,
+ * so a variable assigned inside a block keeps its value after the block.
+ */
 public class Interpreter {
 
-    Environment globals;
+    final Environment globals;
     Environment environment;
 
     public Interpreter() {
-        globals = new Environment(null);
-        globals.define("range", new RangeFunction());
-        globals.define("input", new InputFunction());
-        globals.define("int", new IntFunction());
-        globals.define("float", new FloatFunction());
+        globals = createGlobals();
         environment = globals;
     }
-    private RuntimeException runtimeError(ASTNode node, String message) {
-        return new RuntimeException("Runtime error at line " + node.line + ": " + message);
+
+    /** The global scope with the built-in functions; used by both engines. */
+    public static Environment createGlobals() {
+        Environment env = new Environment(null);
+        env.define("range", new RangeFunction());
+        env.define("input", new InputFunction());
+        env.define("int", new IntFunction());
+        env.define("float", new FloatFunction());
+        return env;
     }
 
-    private void ensureRunning() {
-        if (Thread.currentThread().isInterrupted()) {
-            throw new ExecutionCancelled();
-        }
+    /** Runs a whole program (the tree returned by the parser). */
+    public void run(ASTNode program) {
+        evaluate(program);
     }
 
     public Object evaluate(ASTNode node) {
-        ensureRunning();
+        Ops.checkCancelled();
         return switch (node.kind()) {
-            case NUMBER -> evaluateNumber((NumberNode) node);
-            case STRING -> evaluateString((StringNode) node);
-            case BOOLEAN -> evaluateBoolean((BooleanNode) node);
-            case IDENTIFIER -> evaluateIdentifier((IdentifierNode) node);
+            case NUMBER -> Ops.parseNumber(((NumberNode) node).token.value);
+            case STRING -> ((StringNode) node).token.value;
+            case BOOLEAN -> Boolean.parseBoolean(((BooleanNode) node).token.value);
+            case IDENTIFIER -> Ops.lookup(environment, ((IdentifierNode) node).identifier.value, node.line);
             case BINARY_OP -> evaluateBinaryOp((BinaryOpNode) node);
-            case UNARY_OP -> evaluateUnaryOp((UnaryOpNode) node);
-            case ASSIGNMENT -> evaluateAssignment((AssignmentNode) node);
-            case INDEX_ASSIGNMENT -> evaluateIndexAssignment((IndexAssignmentNode) node);
-            case FIELD_ASSIGNMENT -> evaluateFieldAssignment((FieldAssignmentNode) node);
-            case PRINT -> evaluatePrint((PrintNode) node);
-            case RETURN -> evaluateReturn((ReturnNode) node);
-            case BLOCK -> evaluateBlock((BlockNode) node);
+            case UNARY_OP -> {
+                UnaryOpNode u = (UnaryOpNode) node;
+                yield Ops.unary(u.op.value, evaluate(u.operand), node.line);
+            }
+            case ASSIGNMENT -> {
+                AssignmentNode a = (AssignmentNode) node;
+                Object value = evaluate(a.value);
+                Ops.assign(environment, a.identifier.value, value);
+                yield value;
+            }
+            case INDEX_ASSIGNMENT -> {
+                IndexAssignmentNode a = (IndexAssignmentNode) node;
+                IndexNode target = (IndexNode) a.getTarget();
+                Object list = evaluate(target.getBase());
+                Object index = evaluate(target.getIndex());
+                Object value = evaluate(a.getValue());
+                Ops.setIndex(list, index, value, node.line);
+                yield value;
+            }
+            case FIELD_ASSIGNMENT -> {
+                FieldAssignmentNode a = (FieldAssignmentNode) node;
+                Object target = evaluate(a.target);
+                Object value = evaluate(a.value);
+                Ops.setField(target, a.fieldName.value, value, node.line);
+                yield value;
+            }
+            case PRINT -> {
+                System.out.println(Ops.format(evaluate(((PrintNode) node).expression)));
+                yield null;
+            }
+            case RETURN -> {
+                ReturnNode r = (ReturnNode) node;
+                throw new Return(r.expression == null ? null : evaluate(r.expression));
+            }
+            case BLOCK -> evaluateStatements(((BlockNode) node).statements);
             case IF -> evaluateIf((IfNode) node);
             case WHILE -> evaluateWhile((WhileNode) node);
             case FOR_EACH -> evaluateForEach((ForEachNode) node);
             case FOR -> evaluateFor((ForNode) node);
-            case FUNCTION_DEF -> evaluateFunctionDefinition((FunctionDefinitionNode) node);
+            case FUNCTION_DEF -> {
+                FunctionDefinitionNode f = (FunctionDefinitionNode) node;
+                Function function = new Function(f, environment);
+                environment.define(f.name.value, function);
+                yield function;
+            }
             case FUNCTION_CALL -> evaluateFunctionCall((FunctionCallNode) node);
             case CLASS_DEF -> evaluateClassDefinition((ClassDefinitionNode) node);
             case OBJECT_CREATION -> evaluateObjectCreation((ObjectCreationNode) node);
             case METHOD_CALL -> evaluateMethodCall((MethodCallNode) node);
-            case LIST -> evaluateList((ListNode) node);
-            case INDEX -> evaluateIndex((IndexNode) node);
-            case SLICE -> evaluateSlice((SliceNode) node);
-            case FIELD_ACCESS -> evaluateFieldAccess((FieldAccessNode) node);
+            case LIST -> {
+                List<Object> list = new ArrayList<>();
+                for (ASTNode element : ((ListNode) node).getElements()) {
+                    list.add(evaluate(element));
+                }
+                yield list;
+            }
+            case INDEX -> {
+                IndexNode i = (IndexNode) node;
+                Object base = evaluate(i.getBase());
+                yield Ops.index(base, evaluate(i.getIndex()), node.line);
+            }
+            case SLICE -> {
+                SliceNode s = (SliceNode) node;
+                Object base = evaluate(s.getTarget());
+                Object start = s.getStart() == null ? null : evaluate(s.getStart());
+                Object end = s.getEnd() == null ? null : evaluate(s.getEnd());
+                Object step = s.getStep() == null ? null : evaluate(s.getStep());
+                yield Ops.slice(base, start, end, step, node.line);
+            }
+            case FIELD_ACCESS -> {
+                FieldAccessNode f = (FieldAccessNode) node;
+                yield Ops.getField(evaluate(f.target), f.fieldName.value, node.line);
+            }
         };
     }
 
-    private String formatValue(Object value) {
-        if (value instanceof Double) {
-            double d = (Double) value;
-            if (d == (int) d) {
-                return Integer.toString((int) d);
-            } else {
-                return Double.toString(d);
-            }
-        } else if (value instanceof List) {
-            List<?> list = (List<?>) value;
-            StringBuilder sb = new StringBuilder("[");
-            for (int i = 0; i < list.size(); i++) {
-                sb.append(formatValue(list.get(i)));
-                if (i < list.size() - 1) {
-                    sb.append(", ");
-                }
-            }
-            sb.append("]");
-            return sb.toString();
-        }
-        return String.valueOf(value);
-    }
-    private Object evaluateList(ListNode node) {
-        List<Object> list = new ArrayList<>();
-        for (ASTNode element : node.getElements()) {
-            list.add(evaluate(element));
-        }
-        return list;
-    }
-    private Object evaluateIndex(IndexNode node) {
-        Object base = evaluate(node.getBase());
-        Object index = evaluate(node.getIndex());
-
-        if (!(base instanceof List)) {
-            throw runtimeError(node, "Indexing operator can only be applied to lists.");
-        }
-        List<?> list = (List<?>) base;
-
-        if (!(index instanceof Number)) {
-            throw runtimeError(node, "List index must be a number.");
-        }
-        int idx = ((Number) index).intValue();
-
-        if (idx < 0 || idx >= list.size()) {
-            throw runtimeError(node, "List index out of bounds: " + idx);
-        }
-        return list.get(idx);
-    }
-    private Object evaluateSlice(SliceNode node) {
-        Object baseObj = evaluate(node.getTarget());
-        if (!(baseObj instanceof List)) {
-            throw runtimeError(node, "Slice operator can only be applied to lists.");
-        }
-        List<Object> list = (List<Object>) baseObj;
-        int size = list.size();
-
-        int start = 0;
-        if (node.getStart() != null) {
-            Object startVal = evaluate(node.getStart());
-            if (!(startVal instanceof Number)) {
-                throw runtimeError(node, "Slice start must be a number.");
-            }
-            start = ((Number) startVal).intValue();
-        }
-
-        int end = size;
-        if (node.getEnd() != null) {
-            Object endVal = evaluate(node.getEnd());
-            if (!(endVal instanceof Number)) {
-                throw runtimeError(node, "Slice end must be a number.");
-            }
-            end = ((Number) endVal).intValue();
-        }
-
-        int step = 1;
-        if (node.getStep() != null) {
-            Object stepVal = evaluate(node.getStep());
-            if (!(stepVal instanceof Number)) {
-                throw runtimeError(node, "Slice step must be a number.");
-            }
-            step = ((Number) stepVal).intValue();
-            if (step == 0) {
-                throw runtimeError(node, "Slice step cannot be zero.");
-            }
-        }
-
-        if (start < 0) start = size + start;
-        if (end < 0) end = size + end;
-
-        if (start < 0) start = 0;
-        if (end > size) end = size;
-
-        List<Object> result = new ArrayList<>();
-        if (step > 0) {
-            for (int i = start; i < end; i += step) {
-                result.add(list.get(i));
-            }
-        } else {
-            for (int i = start; i > end; i += step) {
-                result.add(list.get(i));
-            }
+    private Object evaluateStatements(List<ASTNode> statements) {
+        Object result = null;
+        for (ASTNode statement : statements) {
+            result = evaluate(statement);
         }
         return result;
     }
 
-    private Object evaluateIndexAssignment(IndexAssignmentNode node) {
-        ASTNode targetExpr = node.getTarget();
-        if (targetExpr instanceof IndexNode) {
-            IndexNode indexNode = (IndexNode) targetExpr;
-            Object base = evaluate(indexNode.getBase());
-            if (!(base instanceof List)) {
-                throw runtimeError(node, "Index assignment target must be a list.");
-            }
-            List<Object> list = (List<Object>) base;
-            Object indexVal = evaluate(indexNode.getIndex());
-            if (!(indexVal instanceof Number)) {
-                throw runtimeError(node, "List index must be a number.");
-            }
-            int idx = ((Number) indexVal).intValue();
-            if (idx < 0 || idx >= list.size()) {
-                throw runtimeError(node, "List index out of bounds: " + idx);
-            }
-            Object value = evaluate(node.getValue());
-            list.set(idx, value);
-            return value;
-        } else if (targetExpr instanceof FieldAccessNode) {
-            FieldAccessNode fieldAccess = (FieldAccessNode) targetExpr;
-            Object instanceObj = evaluate(fieldAccess.target);
-            if (!(instanceObj instanceof Instance)) {
-                throw runtimeError(node, "Field assignment target is not an instance.");
-            }
-            Instance instance = (Instance) instanceObj;
-            Object value = evaluate(node.getValue());
-            instance.set(fieldAccess.fieldName.value, value);
-            return value;
-        } else {
-            throw runtimeError(node, "Invalid assignment target for compound assignment.");
+    /** Runs statements in the given scope (used for function bodies). */
+    public void executeBlock(List<ASTNode> statements, Environment scope) {
+        Environment previous = this.environment;
+        try {
+            this.environment = scope;
+            evaluateStatements(statements);
+        } finally {
+            this.environment = previous;
         }
-    }
-
-    private Object evaluateFieldAssignment(FieldAssignmentNode node) {
-        Object targetObj = evaluate(node.target);
-        if (!(targetObj instanceof Instance)) {
-            throw runtimeError(node, "Field assignment target is not an instance.");
-        }
-        Instance instance = (Instance) targetObj;
-        Object value = evaluate(node.value);
-        instance.set(node.fieldName.value, value);
-        return value;
-    }
-
-    private Object evaluateFieldAccess(FieldAccessNode node) {
-        Object targetObj = evaluate(node.target);
-        if (!(targetObj instanceof Instance)) {
-            throw runtimeError(node, "Field access target is not an instance.");
-        }
-        return ((Instance) targetObj).get(node.fieldName.value);
-    }
-
-    private Object evaluateNumber(NumberNode node) {
-        double value = Double.parseDouble(node.token.value);
-        if (value == (int) value) {
-            return (int) value;
-        }
-        return value;
-    }
-    private Object evaluateString(StringNode node) {
-        return node.token.value;
-    }
-
-    private Object evaluateBoolean(BooleanNode node) {
-        return Boolean.parseBoolean(node.token.value);
-    }
-    private Object evaluateIdentifier(IdentifierNode node) {
-        if (environment.exists("this")) {
-            Object thisVal = environment.get("this", node.line);
-            if (thisVal instanceof Instance) {
-                Instance instance = (Instance) thisVal;
-                if (instance.hasField(node.identifier.value)) {
-                    return instance.get(node.identifier.value);
-                }
-            }
-        }
-        return environment.get(node.identifier.value, node.line);
-    }
-    private boolean isEqual(Object a, Object b) {
-        if (a == null && b == null) return true;
-        if (a == null || b == null) return false;
-        if (a instanceof Number && b instanceof Number) {
-            return ((Number) a).doubleValue() == ((Number) b).doubleValue();
-        }
-        return a.equals(b);
     }
 
     private Object evaluateBinaryOp(BinaryOpNode node) {
-        Object left = evaluate(node.left);
-        Object right = evaluate(node.right);
         String op = node.op.value;
-
-        if (op.equals("==")) {
-            return isEqual(left, right);
-        }
-        if (op.equals("!=")) {
-            return !isEqual(left, right);
-        }
-
-        if (op.equals("in")) {
-            if (!(right instanceof List)) {
-                throw runtimeError(node, "Operator 'in' expects a list as the right operand.");
-            }
-            List<?> list = (List<?>) right;
-            return list.contains(left);
-        }
-
+        // Short-circuit: the right side is only evaluated when it can change the result.
         if (op.equals("and")) {
-            return isTruthy(left) && isTruthy(right);
+            return Ops.isTruthy(evaluate(node.left)) && Ops.isTruthy(evaluate(node.right));
         }
         if (op.equals("or")) {
-            return isTruthy(left) || isTruthy(right);
+            return Ops.isTruthy(evaluate(node.left)) || Ops.isTruthy(evaluate(node.right));
         }
-
-        if (left instanceof String || right instanceof String) {
-            if (op.equals("+")) {
-                return formatValue(left) + formatValue(right);
-            } else {
-                throw runtimeError(node, "Unsupported operation for strings: " + op);
-            }
-        }
-
-        if (left instanceof Number && right instanceof Number) {
-            double l = ((Number) left).doubleValue();
-            double r = ((Number) right).doubleValue();
-            switch (op) {
-                case "+": return l + r;
-                case "-": return l - r;
-                case "*": return l * r;
-                case "/":
-                    if (r == 0) {
-                        throw runtimeError(node, "Division by 0");
-                    }
-                    return l/r;
-                case "%": return l % r;
-                case ">": return l > r;
-                case ">=": return l >= r;
-                case "<": return l < r;
-                case "<=": return l <= r;
-                default:
-                    throw runtimeError(node, "Unknown binary operator: " + op);
-            }
-        }
-        throw runtimeError(node, "Unsupported operands for operator '" + op + "': " +
-                left.getClass().getSimpleName() + " and " + right.getClass().getSimpleName());
-    }
-    private Object evaluateUnaryOp(UnaryOpNode node) {
-        Object operand = evaluate(node.operand);
-        String op = node.op.value;
-        if (op.equals("not")) {
-            return !isTruthy(operand);
-        }
-        if (!(operand instanceof Number)) {
-            throw runtimeError(node, "Unary operator '" + op + "' requires a number.");
-        }
-        double val = ((Number) operand).doubleValue();
-        switch (op) {
-            case "+": return +val;
-            case "-": return -val;
-            default:
-                throw runtimeError(node, "Unknown unary operator: " + op);
-        }
-    }
-    private Object evaluateAssignment(AssignmentNode node) {
-        Object value = evaluate(node.value);
-        if (environment.containsLocally(node.identifier.value)) {
-            environment.assign(node.identifier.value, value);
-        } else if (environment.exists("this")) {
-            Object thisVal = environment.get("this");
-            if (thisVal instanceof Instance) {
-                ((Instance) thisVal).set(node.identifier.value, value);
-            } else {
-                environment.define(node.identifier.value, value);
-            }
-        } else {
-            environment.define(node.identifier.value, value);
-        }
-        return value;
-    }
-
-    private Object evaluatePrint(PrintNode node) {
-        Object value = evaluate(node.expression);
-        System.out.println(formatValue(value));
-        return null;
-    }
-    private Object evaluateReturn(ReturnNode node) {
-        Object value = evaluate(node.expression);
-        throw new Return(value);
-    }
-    private Object evaluateBlock(BlockNode node) {
-        Object result = null;
-        Environment previous = environment;
-        environment = new Environment(previous);
-        for (ASTNode statement : node.statements) {
-            result = evaluate(statement);
-        }
-        environment = previous;
-        return result;
-    }
-
-    private Object evaluateBlockNoNewEnv(BlockNode node, Environment env) {
-        Object result = null;
-        Environment previous = environment;
-        environment = env;
-        for (ASTNode statement : node.statements) {
-            result = evaluate(statement);
-        }
-        environment = previous;
-        return result;
+        Object left = evaluate(node.left);
+        Object right = evaluate(node.right);
+        return Ops.binary(op, left, right, node.line);
     }
 
     private Object evaluateIf(IfNode node) {
-        Object condition = evaluate(node.condition);
-        if (isTruthy(condition)) {
+        if (Ops.isTruthy(evaluate(node.condition))) {
             return evaluate(node.thenBranch);
         } else if (node.elseBranch != null) {
             return evaluate(node.elseBranch);
@@ -384,204 +162,128 @@ public class Interpreter {
     }
 
     private Object evaluateWhile(WhileNode node) {
-        Object result = null;
-        while (isTruthy(evaluate(node.condition))) {
-            ensureRunning();
-            if (node.body instanceof BlockNode) {
-                BlockNode block = (BlockNode) node.body;
-                for (ASTNode statement : block.statements) {
-                    ensureRunning();
-                    result = evaluate(statement);
-                }
-            } else {
-                result = evaluate(node.body);
-            }
+        while (Ops.isTruthy(evaluate(node.condition))) {
+            evaluate(node.body);
         }
-        return result;
+        return null;
     }
 
+    /** for i = start, end — counts from start to end inclusive, one at a time. */
     private Object evaluateFor(ForNode node) {
         Object startObj = evaluate(node.start);
         Object endObj = evaluate(node.end);
-        if (!(startObj instanceof Number) || !(endObj instanceof Number)) {
-            throw runtimeError(node, "For loop: start and end values must be numbers.");
+        if (!(startObj instanceof Number start) || !(endObj instanceof Number end)) {
+            throw Ops.error(node.line, "For loop: start and end values must be numbers.");
         }
-        Number startVal = (Number) startObj;
-        Number endVal = (Number) endObj;
-        Object result = null;
-
-        if (!environment.containsLocally(node.loopVar.value)) {
-            environment.define(node.loopVar.value, startVal);
+        String name = node.loopVar.value;
+        if (!environment.containsLocally(name)) {
+            environment.define(name, startObj);
         }
-
-        for (int i = (int) startVal; i <= (int) endVal; i++) {
-            ensureRunning();
-            environment.assign(node.loopVar.value, (double) i);
-            result = evaluate(node.body);
+        int last = end.intValue();
+        for (int i = start.intValue(); i <= last; i++) {
+            Ops.checkCancelled();
+            environment.assign(name, (double) i);
+            evaluate(node.body);
         }
-        return result;
+        return null;
     }
 
+    /** for x in list — the loop variable takes each element in turn. */
     private Object evaluateForEach(ForEachNode node) {
         Object iterable = evaluate(node.getListExpr());
-        if (!(iterable instanceof List)) {
-            throw runtimeError(node, "For-each loop expects a list after 'in'.");
+        if (!(iterable instanceof List<?> list)) {
+            throw Ops.error(node.line, "For-each loop expects a list after 'in'.");
         }
-        List<?> list = (List<?>) iterable;
-        Object result = null;
-        Environment loopEnv = new Environment(environment);
-        loopEnv.define(node.getLoopVar().value, null);
-        for (Object element : list) {
-            ensureRunning();
-            loopEnv.assign(node.getLoopVar().value, element);
-            if (node.getBody() instanceof BlockNode) {
-                result = evaluateBlockNoNewEnv((BlockNode) node.getBody(), loopEnv);
-            } else {
-                Environment previous = environment;
-                environment = loopEnv;
-                result = evaluate(node.getBody());
-                environment = previous;
-            }
+        String name = node.getLoopVar().value;
+        for (int i = 0; i < list.size(); i++) {
+            Ops.checkCancelled();
+            Ops.assignLoopVariable(environment, name, list.get(i));
+            evaluate(node.getBody());
         }
-        return result;
+        return null;
     }
-    private Object evaluateFunctionDefinition(FunctionDefinitionNode node) {
-        Function function = new Function(node, environment);
-        environment.define(node.name.value, function);
-        return function;
+
+    private List<Object> evaluateArguments(List<ASTNode> argumentNodes) {
+        List<Object> arguments = new ArrayList<>(argumentNodes.size());
+        for (ASTNode arg : argumentNodes) {
+            arguments.add(evaluate(arg));
+        }
+        return arguments;
     }
 
     private Object evaluateFunctionCall(FunctionCallNode node) {
-        Object callee = environment.get(node.name.value);
-        List<Object> arguments = new ArrayList<>();
-        for (ASTNode arg : node.arguments) {
-            arguments.add(evaluate(arg));
+        String name = node.name.value;
+        List<Object> arguments = evaluateArguments(node.arguments);
+        Object callee = environment.find(name);
+        if (callee != Environment.MISSING) {
+            return callValue(callee, name, arguments, null, node.line);
         }
-        if (callee instanceof Function) {
-            Function function = (Function) callee;
-            if (arguments.size() != function.declaration.parameters.size()) {
-                throw runtimeError(node, "Function " + node.name.value + " expects " +
-                        function.declaration.parameters.size() + " arguments, but got " + arguments.size());
-            }
-            try {
-                return function.call(this, arguments);
-            } catch (Return r) {
-                return r.value;
-            }
-        } else if (callee instanceof Callable) {
-            Callable callable = (Callable) callee;
-            return callable.call(this, arguments);
-        } else {
-            throw runtimeError(node, "Attempted to call a non-function: " + node.name.value);
+        // Inside a method, a bare call like helper() calls a method of the same object.
+        Instance self = Ops.currentInstance(environment);
+        if (self != null && self.getMethod(name) != null) {
+            return callValue(self.getMethod(name), name, arguments, self, node.line);
         }
+        throw Ops.error(node.line, "'" + name + "' is not defined (its definition has not run yet).");
     }
+
+    private Object callValue(Object callee, String name, List<Object> arguments, Instance self, int line) {
+        if (callee instanceof Function function) {
+            return function.call(this, arguments, self, line);
+        }
+        if (callee instanceof Callable builtin) {
+            return builtin.call(this, arguments);
+        }
+        if (callee instanceof ClassValue cls) {
+            return instantiate(cls, arguments, line);
+        }
+        throw Ops.error(line, "Attempted to call a non-function: " + name);
+    }
+
     private Object evaluateClassDefinition(ClassDefinitionNode node) {
         ClassValue classValue = new ClassValue(node.name.value);
         for (ASTNode member : node.members) {
-            if (member instanceof FunctionDefinitionNode) {
-                Function method = new Function((FunctionDefinitionNode) member, environment);
-                classValue.defineMethod(((FunctionDefinitionNode) member).name.value, method);
-            } else if (member instanceof AssignmentNode) {
-                Object fieldVal = evaluate(member);
-                classValue.defineField(((AssignmentNode) member).identifier.value, fieldVal);
+            if (member instanceof FunctionDefinitionNode method) {
+                classValue.defineMethod(method.name.value, new Function(method, environment));
+            } else if (member instanceof AssignmentNode field) {
+                classValue.defineField(field.identifier.value, evaluate(field.value));
             }
         }
         environment.define(node.name.value, classValue);
         return classValue;
     }
+
     private Object evaluateObjectCreation(ObjectCreationNode node) {
-        Object classObj = environment.get(node.className.value);
-        if (!(classObj instanceof ClassValue)) {
-            throw runtimeError(node, "Attempted to instantiate non-class: " + node.className.value);
+        Object classObj = Ops.lookup(environment, node.className.value, node.line);
+        if (!(classObj instanceof ClassValue cls)) {
+            throw Ops.error(node.line, "Attempted to instantiate non-class: " + node.className.value);
         }
-        ClassValue classValue = (ClassValue) classObj;
-        List<Object> arguments = new ArrayList<>();
-        for (ASTNode arg : node.arguments) {
-            arguments.add(evaluate(arg));
+        return instantiate(cls, evaluateArguments(node.arguments), node.line);
+    }
+
+    private Instance instantiate(ClassValue cls, List<Object> arguments, int line) {
+        UserFunction init = Ops.checkConstructor(cls, arguments, line);
+        Instance instance = new Instance(cls);
+        if (init != null) {
+            ((Function) init).call(this, arguments, instance, line);
         }
-        Function initMethod = classValue.findMethod("init");
-        if (initMethod == null && !arguments.isEmpty()) {
-            throw runtimeError(node, "Constructor arguments provided, but no initializer ('init') defined for class: " + classValue.name);
-        }
-        if (initMethod != null) {
-            int expectedParamCount = initMethod.paramCount();
-            if (arguments.size() != expectedParamCount) {
-                throw runtimeError(node, "Initializer 'init' for class " + classValue.name + " expects " + expectedParamCount + " argument(s), but received " + arguments.size());
-            }
-        }
-        return classValue.instantiate(arguments, this);
+        return instance;
     }
 
     private Object evaluateMethodCall(MethodCallNode node) {
         Object target = evaluate(node.target);
-        if (target instanceof List) {
-            String methodName = node.methodName.value;
-            List<Object> list = (List<Object>) target;
-            if (methodName.equals("append")) {
-                if (node.arguments.size() != 1) {
-                    throw runtimeError(node, "append() expects one argument.");
-                }
-                Object arg = evaluate(node.arguments.getFirst());
-                list.add(arg);
-                return null;
-            } else if (methodName.equals("pop")) {
-                if (!node.arguments.isEmpty()) {
-                    throw runtimeError(node, "pop() expects no arguments.");
-                }
-                if (list.isEmpty()) {
-                    throw runtimeError(node, "pop() called on an empty list.");
-                }
-                return list.removeLast();
-            } else if (methodName.equals("remove")) {
-                if (node.arguments.size() != 1) {
-                    throw runtimeError(node, "remove() expects one argument.");
-                }
-                Object arg = evaluate(node.arguments.getFirst());
-                boolean removed = list.remove(arg);
-                if (!removed) {
-                    throw runtimeError(node, "remove() did not find the element to remove: " + arg);
-                }
-                return null;
-            } else if (methodName.equals("size")) {
-                if (!node.arguments.isEmpty()) {
-                    throw runtimeError(node, "size() expects no arguments.");
-                }
-                return (double) list.size();
-            }
+        List<Object> arguments = evaluateArguments(node.arguments);
+        Object listResult = Ops.listMethod(target, node.methodName.value, arguments, node.line);
+        if (listResult != Ops.NOT_A_LIST_METHOD) {
+            return listResult;
         }
-        if (!(target instanceof Instance)) {
-            throw runtimeError(node, "Attempted to call method on non-instance.");
+        if (!(target instanceof Instance instance)) {
+            throw Ops.error(node.line, "Attempted to call method '" + node.methodName.value
+                    + "' on " + Ops.typeName(target) + ".");
         }
-        Instance instance = (Instance) target;
-        List<Object> arguments = new ArrayList<>();
-        for (ASTNode arg : node.arguments) {
-            arguments.add(evaluate(arg));
-        }
-        Function method = instance.getMethod(node.methodName.value);
+        UserFunction method = instance.getMethod(node.methodName.value);
         if (method == null) {
-            throw runtimeError(node, "Method '" + node.methodName.value + "' not found.");
+            throw Ops.error(node.line, "Method '" + node.methodName.value + "' not found.");
         }
-        try {
-            return method.call(this, arguments, instance);
-        } catch (Return r) {
-            return r.value;
-        }
-    }
-    private boolean isTruthy(Object value) {
-        if (value == null) return false;
-        if (value instanceof Boolean) return (Boolean) value;
-        return true;
-    }
-
-    public void executeBlock(List<ASTNode> statements, Environment environment) {
-        Environment previous = this.environment;
-        try {
-            this.environment = environment;
-            for (ASTNode statement : statements) {
-                evaluate(statement);
-            }
-        } finally {
-            this.environment = previous;
-        }
+        return ((Function) method).call(this, arguments, instance, node.line);
     }
 }

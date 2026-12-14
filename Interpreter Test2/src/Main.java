@@ -28,6 +28,8 @@ public class Main extends JFrame {
     public static JTextArea consoleArea;
     private final JButton runButton, clearButton, stopButton, openButton, saveButton;
     private final JButton lexButton, parseButton, copyConsoleButton, clearConsoleButton;
+    private final JButton treeButton, bytecodeButton, grammarButton, examplesButton;
+    private final JComboBox<String> engineCombo;
     private final JComboBox<String> examplesCombo;
     private final JLabel statusLabel;
     private final JLabel fileLabel;
@@ -113,6 +115,39 @@ public class Main extends JFrame {
         buttonPanel.add(clearConsoleButton);
         buttonPanel.add(examplesCombo);
         clearButton.setText("Clear code");
+        styleButton(clearButton, clearButtonColor, clearButtonHover);
+
+        // Second row: compiler tools and the choice of execution engine.
+        JPanel toolsPanel = new JPanel(new FlowLayout(FlowLayout.LEFT, 15, 4));
+        toolsPanel.setBackground(backgroundDark);
+        JLabel engineLabel = new JLabel("Run with:");
+        engineLabel.setForeground(foregroundLight);
+        engineLabel.setFont(new Font("Segoe UI", Font.BOLD, 13));
+        engineCombo = new JComboBox<>(new String[]{"Tree-walking interpreter", "Bytecode VM"});
+        engineCombo.setBackground(panelDark);
+        engineCombo.setForeground(foregroundLight);
+        engineCombo.setFont(new Font("Segoe UI", Font.PLAIN, 12));
+        engineCombo.setToolTipText("Choose how the program is executed: walk the syntax tree, or compile to bytecode and run it on the virtual machine");
+        Color compilerButtonColor = new Color(124, 58, 237);
+        Color compilerButtonHover = new Color(109, 40, 217);
+        examplesButton = new JButton("Examples…");
+        styleButton(examplesButton, fileButtonColor, fileButtonHover);
+        examplesButton.setToolTipText("Browse the sample programs: course handout, language features, algorithms, errors (Ctrl+E)");
+        treeButton = new JButton("Syntax tree");
+        bytecodeButton = new JButton("Bytecode");
+        grammarButton = new JButton("Grammar (LL(1))");
+        styleButton(treeButton, compilerButtonColor, compilerButtonHover);
+        styleButton(bytecodeButton, compilerButtonColor, compilerButtonHover);
+        styleButton(grammarButton, compilerButtonColor, compilerButtonHover);
+        treeButton.setToolTipText("Draw the abstract syntax tree of the program (Ctrl+Shift+T)");
+        bytecodeButton.setToolTipText("Compile the program and show its bytecode (Ctrl+Shift+B)");
+        grammarButton.setToolTipText("FIRST / FOLLOW sets and the LL(1) parse table of grammar/DSL.ebnf");
+        toolsPanel.add(examplesButton);
+        toolsPanel.add(engineLabel);
+        toolsPanel.add(engineCombo);
+        toolsPanel.add(treeButton);
+        toolsPanel.add(bytecodeButton);
+        toolsPanel.add(grammarButton);
 
         JPanel inputPanel = new JPanel(new BorderLayout());
         inputPanel.setBackground(panelDark);
@@ -176,8 +211,10 @@ public class Main extends JFrame {
         JTextArea inputLineNumbers = new JTextArea("1");
         inputLineNumbers.setBackground(panelDark);
         inputLineNumbers.setForeground(lineNumberColor);
-        inputLineNumbers.setFont(resolveMonospaceFont(13));
+        inputLineNumbers.setFont(editorFont); // same font as the editor, so each number lines up with its line
         inputLineNumbers.setEditable(false);
+        // Rewriting the numbers must not scroll the gutter by itself: it follows the editor's scrolling only.
+        ((javax.swing.text.DefaultCaret) inputLineNumbers.getCaret()).setUpdatePolicy(javax.swing.text.DefaultCaret.NEVER_UPDATE);
         inputLineNumbers.setBorder(BorderFactory.createEmptyBorder(15, 5, 15, 5));
 
         codeEditor.getDocument().addDocumentListener(new DocumentListener() {
@@ -225,7 +262,7 @@ public class Main extends JFrame {
         consolePanel.add(consoleLabel, BorderLayout.NORTH);
 
         consoleArea = new JTextArea(15, 50);
-        consoleArea.setFont(new Font("JetBrains Mono", Font.PLAIN, 14));
+        consoleArea.setFont(resolveMonospaceFont(14));
         consoleArea.setMargin(new Insets(15, 15, 15, 15));
         consoleArea.setLineWrap(true);
         consoleArea.setWrapStyleWord(true);
@@ -296,8 +333,9 @@ public class Main extends JFrame {
         JTextArea consoleLineNumbers = new JTextArea("1");
         consoleLineNumbers.setBackground(panelDark);
         consoleLineNumbers.setForeground(lineNumberColor);
-        consoleLineNumbers.setFont(new Font("JetBrains Mono", Font.PLAIN, 13));
+        consoleLineNumbers.setFont(consoleArea.getFont());
         consoleLineNumbers.setEditable(false);
+        ((javax.swing.text.DefaultCaret) consoleLineNumbers.getCaret()).setUpdatePolicy(javax.swing.text.DefaultCaret.NEVER_UPDATE);
         consoleLineNumbers.setBorder(BorderFactory.createEmptyBorder(15, 5, 15, 5));
 
         consoleArea.getDocument().addDocumentListener(new DocumentListener() {
@@ -354,6 +392,7 @@ public class Main extends JFrame {
         caretLabel = new JLabel("Ln 1, Col 1");
         caretLabel.setForeground(lineNumberColor);
         caretLabel.setFont(new Font("Segoe UI", Font.PLAIN, 11));
+        caretLabel.setBorder(BorderFactory.createEmptyBorder(0, 18, 0, 0));
 
         statusLabel = new JLabel("Ready");
         statusLabel.setForeground(foregroundLight);
@@ -370,7 +409,14 @@ public class Main extends JFrame {
         statusBar.add(caretLabel, BorderLayout.CENTER);
         statusBar.add(statusLabel, BorderLayout.EAST);
 
-        contentPane.add(buttonPanel, BorderLayout.NORTH);
+        JPanel topPanel = new JPanel();
+        topPanel.setLayout(new BoxLayout(topPanel, BoxLayout.Y_AXIS));
+        topPanel.setBackground(backgroundDark);
+        buttonPanel.setAlignmentX(Component.LEFT_ALIGNMENT);
+        toolsPanel.setAlignmentX(Component.LEFT_ALIGNMENT);
+        topPanel.add(buttonPanel);
+        topPanel.add(toolsPanel);
+        contentPane.add(topPanel, BorderLayout.NORTH);
         contentPane.add(splitPane, BorderLayout.CENTER);
         contentPane.add(statusBar, BorderLayout.SOUTH);
 
@@ -385,6 +431,31 @@ public class Main extends JFrame {
         saveButton.addActionListener((ActionEvent e) -> saveToDisk(false));
         lexButton.addActionListener((ActionEvent e) -> showLexerTokens());
         parseButton.addActionListener((ActionEvent e) -> showParseTree());
+        treeButton.addActionListener((ActionEvent e) -> showSyntaxTreeWindow());
+        examplesButton.addActionListener((ActionEvent e) -> showExamplesDialog());
+        codeEditor.getInputMap().put(KeyStroke.getKeyStroke("control E"), "examples");
+        codeEditor.getActionMap().put("examples", new AbstractAction() {
+            @Override
+            public void actionPerformed(ActionEvent e) {
+                showExamplesDialog();
+            }
+        });
+        bytecodeButton.addActionListener((ActionEvent e) -> showBytecode());
+        grammarButton.addActionListener((ActionEvent e) -> showGrammarWindow());
+        codeEditor.getInputMap().put(KeyStroke.getKeyStroke("control shift T"), "tree");
+        codeEditor.getActionMap().put("tree", new AbstractAction() {
+            @Override
+            public void actionPerformed(ActionEvent e) {
+                showSyntaxTreeWindow();
+            }
+        });
+        codeEditor.getInputMap().put(KeyStroke.getKeyStroke("control shift B"), "bytecode");
+        codeEditor.getActionMap().put("bytecode", new AbstractAction() {
+            @Override
+            public void actionPerformed(ActionEvent e) {
+                showBytecode();
+            }
+        });
         copyConsoleButton.addActionListener((ActionEvent e) -> copyConsoleToClipboard());
         clearConsoleButton.addActionListener((ActionEvent e) -> clearConsoleOutput());
         examplesCombo.addActionListener(e -> {
@@ -439,7 +510,8 @@ public class Main extends JFrame {
         button.setFocusPainted(false);
         button.setBorder(BorderFactory.createEmptyBorder(8, 16, 8, 16));
         button.setCursor(new Cursor(Cursor.HAND_CURSOR));
-        button.setPreferredSize(new Dimension(90, 32));
+        int textWidth = button.getFontMetrics(button.getFont()).stringWidth(button.getText());
+        button.setPreferredSize(new Dimension(Math.max(90, textWidth + 34), 32));
 
         button.addMouseListener(new MouseAdapter() {
             @Override
@@ -528,8 +600,12 @@ public class Main extends JFrame {
             return;
         }
         try {
-            List<Token> tokens = new Lexer(code).tokenize();
+            Lexer lexer = new Lexer(code);
+            List<Token> tokens = lexer.tokenize();
             StringBuilder sb = new StringBuilder();
+            for (CompileError.Problem p : lexer.errors) {
+                sb.append(p).append('\n');
+            }
             sb.append("--- Lexer output (").append(tokens.size()).append(" tokens) ---\n");
             for (Token t : tokens) {
                 if (t.type == TokenType.EOF) {
@@ -553,12 +629,13 @@ public class Main extends JFrame {
             return;
         }
         try {
-            Parser parser = new Parser(new Lexer(code).tokenize());
-            ASTNode ast = parser.parse();
+            ASTNode ast = Parser.parseSource(code);
             String tree = AstPrinter.print(ast);
             consoleArea.setText("--- AST (grammar rule program → Block) ---\n" + tree);
             consoleArea.setEditable(false);
             setStatus("Parse finished — see console", false);
+        } catch (CompileError ex) {
+            showCompileErrors(ex);
         } catch (Exception ex) {
             consoleArea.setText("Parse error: " + ErrorMessages.friendly(ex) + "\n");
             setStatus("Parse failed", true);
@@ -599,6 +676,104 @@ public class Main extends JFrame {
         lexButton.setEnabled(!busy);
         parseButton.setEnabled(!busy);
         clearButton.setEnabled(!busy);
+        treeButton.setEnabled(!busy);
+        examplesButton.setEnabled(!busy);
+        bytecodeButton.setEnabled(!busy);
+        engineCombo.setEnabled(!busy);
+    }
+
+    /** Sends program output to the console in whole chunks, decoding UTF-8 correctly. */
+    private static final class ConsoleOutputStream extends OutputStream {
+        private final java.io.ByteArrayOutputStream buffer = new java.io.ByteArrayOutputStream();
+
+        @Override
+        public synchronized void write(int b) {
+            buffer.write(b);
+            if (b == '\n') {
+                flush();
+            }
+        }
+
+        @Override
+        public synchronized void write(byte[] b, int off, int len) {
+            buffer.write(b, off, len);
+            flush();
+        }
+
+        @Override
+        public synchronized void flush() {
+            if (buffer.size() == 0) {
+                return;
+            }
+            String text = buffer.toString(StandardCharsets.UTF_8);
+            buffer.reset();
+            SwingUtilities.invokeLater(() -> {
+                consoleArea.append(text);
+                consoleArea.setCaretPosition(consoleArea.getDocument().getLength());
+            });
+        }
+    }
+
+    private void showExamplesDialog() {
+        ExamplesDialog dialog = new ExamplesDialog(this, examplesDirectory(), (fileName, run) -> {
+            loadExampleByName(fileName);
+            if (run) {
+                runCode();
+            }
+        }, resolveMonospaceFont(13));
+        dialog.setVisible(true);
+    }
+
+    private void showSyntaxTreeWindow() {
+        String code = codeEditor.getText();
+        if (code.isBlank()) {
+            setStatus("Nothing to draw", true);
+            return;
+        }
+        try {
+            ASTNode ast = Parser.parseSource(code);
+            String title = currentFile != null ? currentFile.getName() : fileLabel.getText();
+            new SyntaxTreeView(ast, title).setVisible(true);
+            setStatus("Syntax tree opened in a new window", false);
+        } catch (CompileError ex) {
+            showCompileErrors(ex);
+        }
+    }
+
+    private void showBytecode() {
+        String code = codeEditor.getText();
+        if (code.isBlank()) {
+            setStatus("Nothing to compile", true);
+            return;
+        }
+        try {
+            Chunk main = BytecodeCompiler.compileProgram(Parser.parseSource(code));
+            consoleArea.setText("--- Bytecode (stack machine instructions) ---\n" + main.disassemble());
+            consoleArea.setCaretPosition(0);
+            consoleArea.setEditable(false);
+            setStatus("Compiled to bytecode — see console", false);
+        } catch (CompileError ex) {
+            showCompileErrors(ex);
+        }
+    }
+
+    private void showGrammarWindow() {
+        Path file = GrammarAnalyzer.locateGrammar();
+        try {
+            GrammarAnalyzer analyzer = GrammarAnalyzer.analyzeFile(file);
+            new GrammarWindow(analyzer, file).setVisible(true);
+            setStatus(analyzer.isLL1() ? "Grammar is LL(1): no conflicts" : "Grammar has LL(1) conflicts", !analyzer.isLL1());
+        } catch (Exception ex) {
+            setStatus("Could not read grammar: " + ex.getMessage(), true);
+        }
+    }
+
+    private void showCompileErrors(CompileError ex) {
+        consoleArea.setText(ex.getMessage() + "\n");
+        consoleArea.setEditable(false);
+        int count = ex.problems().size();
+        setStatus(count == 1 ? "Error at line " + ex.firstLine() : count + " errors — first at line " + ex.firstLine(), true);
+        scrollToEditorLine(ex.firstLine());
     }
 
     private Path examplesDirectory() {
@@ -606,6 +781,10 @@ public class Main extends JFrame {
         Path direct = cwd.resolve("examples");
         if (Files.isDirectory(direct)) {
             return direct;
+        }
+        Path project = cwd.resolve("Interpreter Test2").resolve("examples");
+        if (Files.isDirectory(project)) {
+            return project; // started from the repository root, e.g. by VS Code
         }
         Path parent = cwd.getParent();
         if (parent != null && Files.isDirectory(parent.resolve("examples"))) {
@@ -714,32 +893,31 @@ public class Main extends JFrame {
         setBusy(true);
         setStatus("Running…", false);
 
+        final boolean useVM = engineCombo.getSelectedIndex() == 1;
         currentThread = new Thread(() -> {
             PrintStream originalOut = System.out;
             try {
-                PrintStream ps = new PrintStream(new OutputStream() {
-                    @Override
-                    public void write(int b) throws IOException {
-                        SwingUtilities.invokeLater(() -> {
-                            consoleArea.append(String.valueOf((char) b));
-                            consoleArea.setCaretPosition(consoleArea.getDocument().getLength());
-                        });
-                    }
-                });
+                PrintStream ps = new PrintStream(new ConsoleOutputStream(), true, StandardCharsets.UTF_8);
                 System.setOut(ps);
 
-                Lexer lexer = new Lexer(code);
-                List<Token> tokens = lexer.tokenize();
-                Parser parser = new Parser(tokens);
-                ASTNode ast = parser.parse();
-                Interpreter interpreter = new Interpreter();
-
-                interpreter.evaluate(ast);
+                ASTNode ast = Parser.parseSource(code);
+                String finished;
+                long start = System.nanoTime();
+                if (useVM) {
+                    VM vm = new VM();
+                    vm.run(ast);
+                    finished = String.format("Finished successfully — bytecode VM, %,d instructions, %.0f ms",
+                            vm.instructionsExecuted(), (System.nanoTime() - start) / 1e6);
+                } else {
+                    new Interpreter().run(ast);
+                    finished = String.format("Finished successfully — tree-walking interpreter, %.0f ms",
+                            (System.nanoTime() - start) / 1e6);
+                }
 
                 System.out.flush();
                 SwingUtilities.invokeLater(() -> {
                     setBusy(false);
-                    setStatus("Finished successfully", false);
+                    setStatus(finished, false);
                 });
             } catch (ExecutionCancelled ex) {
                 SwingUtilities.invokeLater(() -> {
@@ -748,11 +926,29 @@ public class Main extends JFrame {
                     setBusy(false);
                     setStatus("Stopped", false);
                 });
+            } catch (CompileError ex) {
+                int count = ex.problems().size();
+                int first = ex.firstLine();
+                SwingUtilities.invokeLater(() -> {
+                    consoleArea.setText(ex.getMessage() + "\n");
+                    consoleArea.setEditable(false);
+                    setBusy(false);
+                    setStatus(count == 1 ? "Error at line " + first
+                            : count + " errors — first at line " + first, true);
+                    scrollToEditorLine(first);
+                });
+            } catch (StackOverflowError ex) {
+                SwingUtilities.invokeLater(() -> {
+                    consoleArea.append("\nError: too many nested calls (infinite recursion?)\n");
+                    consoleArea.setEditable(false);
+                    setBusy(false);
+                    setStatus("Runtime error: recursion too deep", true);
+                });
             } catch (Exception ex) {
                 String msg = ErrorMessages.friendly(ex);
                 Integer line = ErrorMessages.parseLineNumber(msg);
                 SwingUtilities.invokeLater(() -> {
-                    consoleArea.setText("Error: " + msg + "\n");
+                    consoleArea.append("\nError: " + msg + "\n");
                     consoleArea.setEditable(false);
                     setBusy(false);
                     if (line != null) {
@@ -800,12 +996,9 @@ public class Main extends JFrame {
         haltRunningThread();
         inputStart = 0;
         setBusy(false);
-        SwingUtilities.invokeLater(() -> {
-            if (!consoleArea.getText().isEmpty()) {
-                consoleArea.append("\n[Stopping…]\n");
-            }
-            consoleArea.setEditable(false);
-        });
+        // "[Stopped]" is printed by the program thread once it has really stopped,
+        // after all of its output, so the console shows things in the right order.
+        SwingUtilities.invokeLater(() -> consoleArea.setEditable(false));
         setStatus("Stopping…", false);
     }
 

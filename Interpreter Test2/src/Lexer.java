@@ -11,6 +11,12 @@ public class Lexer {
     int line = 1;
     Stack<Integer> indentStack = new Stack<>();
     int listNesting = 0;
+    /** Lexical errors found while scanning; the scanner records them and keeps going. */
+    public final List<CompileError.Problem> errors = new ArrayList<>();
+
+    private void lexError(int atLine, String message) {
+        errors.add(new CompileError.Problem(atLine, message));
+    }
 
     private static final Map<String, TokenType> KEYWORDS = new HashMap<>();
     static {
@@ -57,8 +63,8 @@ public class Lexer {
             spaces += (curr == ' ') ? 1 : 4;
             advance();
         }
-        if (curr == '\n' || curr == '\0') {
-            return;
+        if (curr == '\n' || curr == '\0' || (curr == '/' && peek() == '/')) {
+            return; // blank or comment-only line: indentation does not count
         }
         int prevIndent = indentStack.peek();
         if (spaces > prevIndent) {
@@ -68,6 +74,11 @@ public class Lexer {
             while (!indentStack.isEmpty() && spaces < indentStack.peek()) {
                 int poppedIndent = indentStack.pop();
                 tokens.add(new Token(TokenType.DEDENT, "DEDENT", line, poppedIndent));
+            }
+            if (spaces != indentStack.peek()) {
+                lexError(line, "Indentation does not match any outer block (" + spaces + " spaces).");
+                indentStack.push(spaces);
+                tokens.add(new Token(TokenType.INDENT, "INDENT", line, spaces));
             }
         }
     }
@@ -81,7 +92,7 @@ public class Lexer {
     }
     public Token identifier() {
         StringBuilder result = new StringBuilder();
-        while (Character.isLetterOrDigit(curr)) {
+        while (Character.isLetterOrDigit(curr) || curr == '_') {
             result.append(curr);
             advance();
         }
@@ -95,7 +106,7 @@ public class Lexer {
             StringBuilder nextWord = new StringBuilder();
             int tempPos = pos;
             char tempCurr = tempPos < input.length() ? input.charAt(tempPos) : '\0';
-            while (Character.isLetterOrDigit(tempCurr)) {
+            while (Character.isLetterOrDigit(tempCurr) || tempCurr == '_') {
                 nextWord.append(tempCurr);
                 tempPos++;
                 tempCurr = tempPos < input.length() ? input.charAt(tempPos) : '\0';
@@ -116,20 +127,20 @@ public class Lexer {
     }
     public Token string() {
         StringBuilder result = new StringBuilder();
+        int startLine = line;
         advance();
-        while (curr != '"' && curr != '\0') {
+        while (curr != '"' && curr != '\0' && curr != '\n') {
             if (curr == '\\') {
                 advance();
                 if (curr == '\0') {
-                    throw new RuntimeException("Error at line " + line + ": Unterminated string literal");
+                    break;
                 }
                 switch (curr) {
                     case '"' -> result.append('"');
                     case '\\' -> result.append('\\');
                     case 'n' -> result.append('\n');
                     case 't' -> result.append('\t');
-                    default -> throw new RuntimeException(
-                            "Error at line " + line + ": Invalid escape \\'" + curr + "' in string");
+                    default -> lexError(line, "Invalid escape \\" + curr + " in string.");
                 }
                 advance();
                 continue;
@@ -139,8 +150,10 @@ public class Lexer {
         }
         if (curr == '"') {
             advance();
+        } else {
+            lexError(startLine, "Unterminated string: a closing \" is missing.");
         }
-        return new Token(TokenType.STRING, result.toString(), line);
+        return new Token(TokenType.STRING, result.toString(), startLine);
     }
     public Token comma() {
         advance();
@@ -219,7 +232,7 @@ public class Lexer {
                 advance();
                 return new Token(TokenType.LBRACKET, "[", line);
             case ']':
-                listNesting--;
+                if (listNesting > 0) listNesting--;
                 advance();
                 return new Token(TokenType.RBRACKET, "]", line);
             case ':':
@@ -230,8 +243,9 @@ public class Lexer {
                 return new Token(TokenType.MODULO, "%", line);
             default:
                 char unknown = curr;
+                lexError(line, "Unexpected character: " + unknown);
                 advance();
-                throw new RuntimeException("Error at line " + line + ": " + "Unexpected character: " + unknown);
+                return null;
         }
     }
     private char peek() {
@@ -242,8 +256,9 @@ public class Lexer {
         List<Token> tokens = new ArrayList<>();
 
         while (curr == '\n') {
+            int endedLine = line;
             advance();
-            tokens.add(new Token(TokenType.NEWLINE, "\\n", line));
+            tokens.add(new Token(TokenType.NEWLINE, "\\n", endedLine));
         }
 
         while (curr != '\0') {
@@ -271,7 +286,7 @@ public class Lexer {
                 tokens.add(number());
                 continue;
             }
-            if (Character.isLetter(curr)) {
+            if (Character.isLetter(curr) || curr == '_') {
                 tokens.add(identifier());
                 continue;
             }
@@ -280,21 +295,35 @@ public class Lexer {
                 continue;
             }
             if ("+-/*()=<>![]:%".indexOf(curr) != -1) {
-                tokens.add(operator());
+                Token op = operator();
+                if (op != null) {
+                    tokens.add(op);
+                }
                 continue;
             }
             if (curr == '\n') {
+                int endedLine = line;
                 advance();
                 if (listNesting > 0) {
                     continue;
                 }
-                if (tokens.isEmpty() || tokens.getLast().type != TokenType.NEWLINE) {
-                    tokens.add(new Token(TokenType.NEWLINE, "\\n", line));
+                if (!tokens.isEmpty() && tokens.getLast().type != TokenType.NEWLINE) {
+                    tokens.add(new Token(TokenType.NEWLINE, "\\n", endedLine));
                 }
                 handleIndentation(tokens);
                 continue;
             }
-            throw new RuntimeException("Error at line " + line + ": " + "Unexpected character: " + curr);
+            lexError(line, "Unexpected character: " + curr);
+            advance();
+        }
+
+        // Every simple statement ends with NEWLINE, even on the last line of the file.
+        if (!tokens.isEmpty() && tokens.getLast().type != TokenType.NEWLINE
+                && tokens.getLast().type != TokenType.DEDENT) {
+            tokens.add(new Token(TokenType.NEWLINE, "\\n", line));
+        }
+        if (listNesting > 0) {
+            lexError(line, "A '[' was opened but never closed.");
         }
 
         while (indentStack.peek() > 0) {

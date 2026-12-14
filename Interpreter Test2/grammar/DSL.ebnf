@@ -1,56 +1,92 @@
-(* DSL grammar — canonical template. Lexer emits NEWLINE, INDENT, DEDENT. *)
+(* ======================================================================
+   DSL grammar, ISO EBNF.  Matches src/GrammarParser.java rule for rule.
 
-program        = { newline }, { statement, { newline } } ;
+   Notation:   a , b    a followed by b         a | b    a or b
+               [ a ]    a is optional           { a }    a repeated 0 or more times
+               ( a )    grouping                "if"     a keyword or symbol
+   UPPERCASE names are tokens made by the lexer (see the lexical rules at the end).
+   NEWLINE, INDENT and DEDENT come from line breaks and indentation, so a block
+   is written NEWLINE INDENT ... DEDENT, exactly like { ... } in Java.
 
-statement      = print_stmt | if_stmt | while_stmt | for_stmt | func_def
-               | class_def | return_stmt | assign_stmt | expr_stmt ;
+   This grammar is LL(1): the app's Grammar window (and GrammarCheck) reads this
+   file, computes FIRST and FOLLOW sets and builds the LL(1) table, which has
+   no conflicts.
+   ====================================================================== *)
 
-print_stmt     = "print", expression ;
+(* ---------- Program, blocks, statements ---------- *)
 
-if_stmt        = "if", expression, newline, indent, block_body, dedent, [ else_chain ] ;
-else_chain     = ( "else" "if", expression, newline, indent, block_body, dedent, [ else_chain ] )
-               | ( "else", newline, indent, block_body, dedent ) ;
+program        = statement_list , EOF ;
+statement_list = { NEWLINE | statement } ;
+block          = NEWLINE , INDENT , statement_list , DEDENT ;
 
-while_stmt     = "while", expression, newline, indent, block_body, dedent ;
+statement      = simple_stmt , NEWLINE
+               | compound_stmt ;
 
-for_stmt       = "for", identifier, ( "in", expression | "=", expression, ",", expression ),
-                 newline, indent, block_body, dedent ;
+simple_stmt    = print_stmt | return_stmt | expr_or_assign ;
+compound_stmt  = if_stmt | while_stmt | for_stmt | func_def | class_def ;
 
-func_def       = "def", identifier, "(", [ param_list ], ")", newline, indent, block_body, dedent ;
-param_list     = identifier, { ",", identifier } ;
+print_stmt     = "print" , expression ;
+return_stmt    = "return" , [ expression ] ;
 
-class_def      = "class", identifier, newline, indent, { class_member, { newline } }, dedent ;
-class_member   = func_def | statement ;
+(* Left factored: an assignment and an expression both begin with an
+   expression, so the expression is parsed first. *)
+expr_or_assign = expression , [ assign_op , expression ] ;
+assign_op      = "=" | "+=" | "-=" | "*=" | "/=" ;
 
-return_stmt    = "return", expression ;
+if_stmt        = "if" , expression , block , [ else_part ] ;
+else_part      = ELSE_IF , expression , block , [ else_part ]
+               | "else" , block ;
 
-assign_stmt    = lvalue, ( "=" | "+=" | "-=" | "*=" | "/=" ), expression ;
-lvalue         = identifier | index_expr | field_expr ;
+while_stmt     = "while" , expression , block ;
 
-expr_stmt      = expression ;
+for_stmt       = "for" , IDENTIFIER , for_rest ;
+for_rest       = "in" , expression , block
+               | "=" , expression , "," , expression , block ;
 
-expression     = logic_or ;
-logic_or       = logic_and, { "or", logic_and } ;
-logic_and      = equality, { "and", equality } ;
-equality       = comparison, { ( "==" | "!=" ), comparison } ;
-comparison     = term, { ( ">" | ">=" | "<" | "<=" | "in" ), term } ;
-term           = factor, { ( "+" | "-" ), factor } ;
-factor         = unary, { ( "*" | "/" | "%" ), unary } ;
-unary          = ( "+" | "-" | "not" ), unary | postfix ;
-postfix        = primary, { postfix_suffix } ;
-postfix_suffix = ".", identifier, [ call_args ] | "[", slice_or_index, "]" ;
+func_def       = ( "def" | "function" ) , IDENTIFIER , "(" , [ param_list ] , ")" , block ;
+param_list     = IDENTIFIER , [ "," , [ param_list ] ] ;
 
-primary        = number | string | boolean | identifier ( call_args | class_ctor )?
-               | "(", expression, ")" | list_literal ;
+class_def      = "class" , IDENTIFIER , block ;
 
-list_literal   = "[", [ expression, { ",", expression } ], "]" ;
-call_args      = "(", [ expression, { ",", expression } ], ")" ;
-class_ctor     = call_args ;
+(* ---------- Expressions, from lowest to highest precedence ---------- *)
 
-slice_or_index = ":", [ expression ], [ ":", [ expression ] ]
-               | expression, [ ":", [ expression ], [ ":", [ expression ] ] ] ;
+expression     = or_expr ;
+or_expr        = and_expr , { "or" , and_expr } ;
+and_expr       = equality , { "and" , equality } ;
+equality       = comparison , { ( "==" | "!=" ) , comparison } ;
+comparison     = term , { ( ">" | ">=" | "<" | "<=" | "in" ) , term } ;
+term           = factor , { ( "+" | "-" ) , factor } ;
+factor         = unary , { ( "*" | "/" | "%" ) , unary } ;
+unary          = ( "+" | "-" | "not" ) , unary
+               | postfix ;
 
-block_body     = { statement, { newline } } ;
-newline        = NEWLINE ;
-indent         = INDENT ;
-dedent         = DEDENT ;
+postfix        = primary , { suffix } ;
+suffix         = "." , IDENTIFIER , [ arguments ]
+               | "[" , subscript , "]" ;
+subscript      = expression , [ slice_tail ]
+               | slice_tail ;
+slice_tail     = ":" , [ expression ] , [ ":" , [ expression ] ] ;
+
+primary        = NUMBER | STRING | "true" | "false"
+               | IDENTIFIER , [ arguments ]
+               | "(" , expression , ")"
+               | list_literal ;
+
+arguments      = "(" , [ arg_list ] , ")" ;
+arg_list       = expression , [ "," , [ arg_list ] ] ;
+list_literal   = "[" , [ expression , { "," , expression } ] , "]" ;
+
+(* ---------- Lexical rules (src/Lexer.java), for reference ----------
+   These describe characters, not tokens, so the LL(1) check skips them.
+
+   IDENTIFIER = ( letter | "_" ) , { letter | digit | "_" } ;   keywords excluded
+   NUMBER     = digit , { digit | "." } ;
+   STRING     = '"' , { character | escape } , '"' ;
+   escape     = "\" , ( '"' | "\" | "n" | "t" ) ;
+   ELSE_IF    = "else" , spaces , "if" ;                        one token
+   comment    = "//" , { any character except a line break } ;  skipped
+   NEWLINE    = the end of a line that holds code (blank and comment-only lines are skipped)
+   INDENT     = a line indented more than the line before it (a tab counts as 4 spaces)
+   DEDENT     = one for each block that a less-indented line closes
+   Line breaks inside [ ] do not make NEWLINE tokens, so a list can span several lines.
+   ------------------------------------------------------------------ *)

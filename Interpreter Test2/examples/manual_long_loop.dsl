@@ -1,4 +1,4 @@
-// Load in GUI and press Stop — should halt within one iteration.
+// manual_long_loop.dsl - a loop of a million steps: press Stop while it runs to cancel it
 print "Starting long loop..."
 i = 0
 while i < 1000000
