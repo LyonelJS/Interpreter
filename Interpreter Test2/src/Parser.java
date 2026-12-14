@@ -3,6 +3,12 @@ import java.util.List;
 /** Public entry point: {@code parse()} runs grammar rule {@code program}. */
 public class Parser extends GrammarParser {
 
+    /**
+     * Which parser {@link #parseSource} uses: false = the hand-written recursive-descent parser
+     * (GrammarParser), true = the table-driven parser that reads grammar/DSL.ebnf at run time.
+     */
+    public static volatile boolean useGrammarFile = false;
+
     public Parser(List<Token> tokens) {
         super(tokens);
     }
@@ -20,6 +26,9 @@ public class Parser extends GrammarParser {
 
     /** Convenience: source text to syntax tree. */
     public static ASTNode parseSource(String code) {
+        if (useGrammarFile) {
+            return GrammarDrivenParser.parseSource(code);
+        }
         return new Parser(new Lexer(code)).parse();
     }
 }

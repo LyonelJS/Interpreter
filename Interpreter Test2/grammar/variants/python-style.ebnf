@@ -1,0 +1,77 @@
+(* ======================================================================
+   DSL grammar in Python style.
+
+   Changes from grammar/DSL.ebnf, made only in this file:
+     - every block header ends with ':'     (if x > 1:   while ok:   def f(a):)
+     - 'elif' instead of 'else if'
+     - True and False instead of true and false
+     - 'def' only ('function' is no longer a keyword)
+
+   The ':' after a header does not clash with the ':' of a slice like list[1:3],
+   because a slice's ':' is only read inside [ ]: the grammar stays LL(1).
+   Try it: java HeadlessRun --grammar=grammar/variants/python-style.ebnf grammar/variants/python-style.dsl
+   ====================================================================== *)
+
+(* ---------- Program, blocks, statements ---------- *)
+
+program        = statement_list , EOF ;
+statement_list = { NEWLINE | statement } ;
+block          = NEWLINE , INDENT , statement_list , DEDENT ;
+
+statement      = simple_stmt , NEWLINE
+               | compound_stmt ;
+
+simple_stmt    = print_stmt | return_stmt | expr_or_assign ;
+compound_stmt  = if_stmt | while_stmt | for_stmt | func_def | class_def ;
+
+print_stmt     = "print" , expression ;
+return_stmt    = "return" , [ expression ] ;
+
+(* Left factored: an assignment and an expression both begin with an
+   expression, so the expression is parsed first. *)
+expr_or_assign = expression , [ assign_op , expression ] ;
+assign_op      = "=" | "+=" | "-=" | "*=" | "/=" ;
+
+if_stmt        = "if" , expression , ":" , block , [ else_part ] ;
+else_part      = "elif" , expression , ":" , block , [ else_part ]
+               | "else" , ":" , block ;
+
+while_stmt     = "while" , expression , ":" , block ;
+
+for_stmt       = "for" , IDENTIFIER , for_rest ;
+for_rest       = "in" , expression , ":" , block
+               | "=" , expression , "," , expression , ":" , block ;
+
+func_def       = "def" , IDENTIFIER , "(" , [ param_list ] , ")" , ":" , block ;
+param_list     = IDENTIFIER , [ "," , [ param_list ] ] ;
+
+class_def      = "class" , IDENTIFIER , ":" , block ;
+
+(* ---------- Expressions, from lowest to highest precedence ---------- *)
+
+expression     = or_expr ;
+or_expr        = and_expr , { "or" , and_expr } ;
+and_expr       = equality , { "and" , equality } ;
+equality       = comparison , { ( "==" | "!=" ) , comparison } ;
+comparison     = term , { ( ">" | ">=" | "<" | "<=" | "in" ) , term } ;
+term           = factor , { ( "+" | "-" ) , factor } ;
+factor         = unary , { ( "*" | "/" | "%" ) , unary } ;
+unary          = ( "+" | "-" | "not" ) , unary
+               | postfix ;
+
+postfix        = primary , { suffix } ;
+suffix         = "." , IDENTIFIER , [ arguments ]
+               | "[" , subscript , "]" ;
+subscript      = expression , [ slice_tail ]
+               | slice_tail ;
+slice_tail     = ":" , [ expression ] , [ ":" , [ expression ] ] ;
+
+primary        = NUMBER | STRING | "True" | "False"
+               | IDENTIFIER , [ arguments ]
+               | "(" , expression , ")"
+               | list_literal ;
+
+arguments      = "(" , [ arg_list ] , ")" ;
+arg_list       = expression , [ "," , [ arg_list ] ] ;
+list_literal   = "[" , [ expression , { "," , expression } ] , "]" ;
+

@@ -1,0 +1,77 @@
+(* ======================================================================
+   DSL grammar with Indonesian keywords.
+
+   The same language as grammar/DSL.ebnf, with every keyword translated:
+     print -> cetak       if -> jika          else if -> lainjika   else -> lainnya
+     while -> selama      for -> untuk        in -> dalam           def -> fungsi
+     class -> kelas       return -> kembalikan
+     and -> dan           or -> atau          not -> tidak          true/false -> benar/salah
+
+   No Java code was changed for this: the grammar-driven parser reads this file,
+   builds its LL(1) table, and treats every quoted word in it as a keyword.
+   Try it: java HeadlessRun --grammar=grammar/variants/indonesian.ebnf grammar/variants/indonesian.dsl
+   ====================================================================== *)
+
+(* ---------- Program, blocks, statements ---------- *)
+
+program        = statement_list , EOF ;
+statement_list = { NEWLINE | statement } ;
+block          = NEWLINE , INDENT , statement_list , DEDENT ;
+
+statement      = simple_stmt , NEWLINE
+               | compound_stmt ;
+
+simple_stmt    = print_stmt | return_stmt | expr_or_assign ;
+compound_stmt  = if_stmt | while_stmt | for_stmt | func_def | class_def ;
+
+print_stmt     = "cetak" , expression ;
+return_stmt    = "kembalikan" , [ expression ] ;
+
+(* Left factored: an assignment and an expression both begin with an
+   expression, so the expression is parsed first. *)
+expr_or_assign = expression , [ assign_op , expression ] ;
+assign_op      = "=" | "+=" | "-=" | "*=" | "/=" ;
+
+if_stmt        = "jika" , expression , block , [ else_part ] ;
+else_part      = "lainjika" , expression , block , [ else_part ]
+               | "lainnya" , block ;
+
+while_stmt     = "selama" , expression , block ;
+
+for_stmt       = "untuk" , IDENTIFIER , for_rest ;
+for_rest       = "dalam" , expression , block
+               | "=" , expression , "," , expression , block ;
+
+func_def       = "fungsi" , IDENTIFIER , "(" , [ param_list ] , ")" , block ;
+param_list     = IDENTIFIER , [ "," , [ param_list ] ] ;
+
+class_def      = "kelas" , IDENTIFIER , block ;
+
+(* ---------- Expressions, from lowest to highest precedence ---------- *)
+
+expression     = or_expr ;
+or_expr        = and_expr , { "atau" , and_expr } ;
+and_expr       = equality , { "dan" , equality } ;
+equality       = comparison , { ( "==" | "!=" ) , comparison } ;
+comparison     = term , { ( ">" | ">=" | "<" | "<=" | "dalam" ) , term } ;
+term           = factor , { ( "+" | "-" ) , factor } ;
+factor         = unary , { ( "*" | "/" | "%" ) , unary } ;
+unary          = ( "+" | "-" | "tidak" ) , unary
+               | postfix ;
+
+postfix        = primary , { suffix } ;
+suffix         = "." , IDENTIFIER , [ arguments ]
+               | "[" , subscript , "]" ;
+subscript      = expression , [ slice_tail ]
+               | slice_tail ;
+slice_tail     = ":" , [ expression ] , [ ":" , [ expression ] ] ;
+
+primary        = NUMBER | STRING | "benar" | "salah"
+               | IDENTIFIER , [ arguments ]
+               | "(" , expression , ")"
+               | list_literal ;
+
+arguments      = "(" , [ arg_list ] , ")" ;
+arg_list       = expression , [ "," , [ arg_list ] ] ;
+list_literal   = "[" , [ expression , { "," , expression } ] , "]" ;
+

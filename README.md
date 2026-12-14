@@ -5,11 +5,21 @@ An interpreter **and** a bytecode compiler for a small, indentation-based langua
 with no parser generator and no external libraries.
 
 ```
-source ─► Lexer ─► tokens ─► LL(1) parser ─► syntax tree ─┬─► tree-walking interpreter
-          (DFA +           (recursive descent,             │
-           indent stack)    symbol table,                  └─► bytecode compiler ─► stack VM
-                            error recovery)
+                          ┌─► hand-written LL(1) parser ─┐
+source ─► Lexer ─► tokens ┤   (recursive descent)        ├─► syntax tree ─┬─► tree-walking interpreter
+          (DFA +          └─► table-driven LL(1) parser ─┘   (AST)        │
+           indent stack)      reads grammar/DSL.ebnf                      └─► bytecode compiler ─► stack VM
+                              at run time
 ```
+
+There are **two parsers** for the same grammar, and they build identical syntax trees:
+
+- **Hand-written**: recursive descent, one Java method per grammar rule (`GrammarParser`).
+- **From grammar**: the grammar is *not* written in Java. `GrammarDrivenParser` reads
+  `grammar/DSL.ebnf` (again whenever the file changes), builds the LL(1) parse table with
+  `GrammarAnalyzer` and parses with an explicit stack. `AstBuilder` holds the meaning of each rule.
+  Edit the `.ebnf` and the language changes: `grammar/variants/` has the same language with
+  Indonesian keywords and in Python style (`:` after headers, `elif`), with no Java changed.
 
 ## Requirements
 
@@ -31,21 +41,23 @@ In VS Code open `Interpreter Test2` (the `.project` / `.classpath` files set up 
 
 ## The app
 
-| Button | What it does |
+A dark editor with an examples sidebar, an Output / Problems panel and a status bar.
+
+| Control | What it does |
 |--------|--------------|
-| **Run** (Ctrl+Enter) | Runs the program with the engine chosen in **Run with** |
-| **Run with** | *Tree-walking interpreter* or *Bytecode VM* — both give the same output |
-| **Stop** | Cancels a running program, also while it waits for `input()` |
-| **Lex** (Ctrl+Shift+L) | Token stream, including `INDENT` / `DEDENT` |
-| **Parse** (Ctrl+Shift+P) | The abstract syntax tree as text |
+| **Parser** | *Hand-written* or *From grammar* (reads the grammar file shown next to it; click the file name to pick another `.ebnf`, for example one in `grammar/variants/`) |
+| **Run with** | *Interpreter* (tree-walking) or *Bytecode VM*; both give the same output |
+| **Run** (Ctrl+Enter) / **Stop** | Runs the program / cancels it, also while it waits for `input()` |
+| **Examples** sidebar | Every sample program, grouped; one click opens it |
+| **Examples** (Ctrl+E) | The same programs with a preview, then **Load** or **Load and Run** |
+| **Tokens** (Ctrl+Shift+L) | Token stream, including `INDENT` / `DEDENT` |
+| **Parse** (Ctrl+Shift+P) | The syntax tree as text; with *From grammar*, also the full LL(1) parse tree |
 | **Syntax tree** (Ctrl+Shift+T) | The syntax tree drawn as a picture; zoom, save as PNG |
 | **Bytecode** (Ctrl+Shift+B) | The compiled stack-machine instructions |
-| **Grammar (LL(1))** | FIRST / FOLLOW sets and the LL(1) table computed from `grammar/DSL.ebnf` |
-| **Examples…** (Ctrl+E) | Browse the sample programs, grouped: course handout, language features, algorithms, errors. Preview, then **Load** or **Load and Run** |
-| **Load example** | Quick list of the same programs |
+| **Grammar LL(1)** | FIRST / FOLLOW sets and the LL(1) table of the grammar file, with any conflicts |
 
-Errors: the parser keeps going after a mistake, so **all** errors are listed at once,
-each with its line number, and the cursor jumps to the first one.
+Errors: the parser keeps going after a mistake, so **all** errors are listed at once in
+**Problems** (click one to jump to its line), and each bad line is marked red in the editor.
 
 ## Command line
 
@@ -55,6 +67,8 @@ java -cp "out/production/Interpreter Test2" HeadlessRun examples/lists.dsl      
 java -cp "out/production/Interpreter Test2" HeadlessRun --vm examples/lists.dsl         # bytecode VM
 java -cp "out/production/Interpreter Test2" HeadlessRun --bytecode examples/lists.dsl   # show bytecode
 java -cp "out/production/Interpreter Test2" HeadlessRun examples/grocery.dsl < examples/grocery.stdin
+java -cp "out/production/Interpreter Test2" HeadlessRun --grammar examples/lists.dsl    # parser reads DSL.ebnf
+java -cp "out/production/Interpreter Test2" HeadlessRun --grammar=grammar/variants/indonesian.ebnf grammar/variants/indonesian.dsl
 java -cp "out/production/Interpreter Test2" GrammarCheck --sets                         # LL(1) check
 java -cp "out/production/Interpreter Test2" Benchmark                                   # speed test
 java -cp "out/production/Interpreter Test2" RunTests                                    # all tests
@@ -62,18 +76,24 @@ java -cp "out/production/Interpreter Test2" RunTests                            
 
 ## Tests
 
-`RunTests` runs every program in `examples/` on **both** engines and compares the output with
-the matching `.expected` file (input comes from `.stdin` when there is one). It also checks
-that the grammar is LL(1). Result: **53/53 tests pass** (26 programs × 2 engines + the grammar check).
-`error-*.dsl` programs check the error messages themselves.
+`RunTests` runs every program in `examples/` three ways (hand-written parser + interpreter,
+hand-written parser + VM, grammar-driven parser + interpreter) and compares the output with the
+matching `.expected` file (input comes from `.stdin` when there is one). It also runs each
+`grammar/variants/x.dsl` with its own grammar `x.ebnf` on both engines, checks that a grammar
+that is not LL(1) is refused, and checks that `DSL.ebnf` is LL(1).
+Result: **85/85 tests pass** (26 programs × 3 + 3 variant programs × 2 + the grammar check).
+`error-*.dsl` programs check the error messages themselves; both parsers give the same messages.
 
 ## Project layout
 
 | Path | Role |
 |------|------|
 | `grammar/DSL.ebnf` | The grammar in ISO EBNF (LL(1)) |
+| `grammar/variants/` | Other grammars for the grammar-driven parser (Indonesian keywords, Python style, a deliberately non-LL(1) one), each with a program |
 | `src/Lexer.java` | Scanner: tokens, `INDENT`/`DEDENT` from an indentation stack, lexical errors |
 | `src/GrammarParser.java`, `Parser.java` | LL(1) recursive-descent parser, symbol table, error recovery |
+| `src/GrammarDrivenParser.java` | Table-driven LL(1) parser: reads the grammar file, parses with a stack, panic-mode recovery |
+| `src/AstBuilder.java` | Semantic actions for the grammar-driven parser: parse tree → syntax tree, symbol-table checks |
 | `src/*Node.java`, `AstKind.java` | Syntax tree nodes |
 | `src/Interpreter.java` | Tree-walking interpreter |
 | `src/BytecodeCompiler.java`, `Chunk.java`, `OpCode.java` | Compiler from syntax tree to bytecode |
@@ -82,7 +102,7 @@ that the grammar is LL(1). Result: **53/53 tests pass** (26 programs × 2 engine
 | `src/Environment.java`, `Function.java`, `ClassValue.java`, `Instance.java` | Run-time scopes, functions and objects |
 | `src/GrammarAnalyzer.java`, `GrammarCheck.java`, `GrammarWindow.java` | FIRST/FOLLOW, LL(1) table, conflict check |
 | `src/SyntaxTreeView.java`, `AstPrinter.java` | Syntax tree as a picture / as text |
-| `src/Main.java`, `ExamplesDialog.java`, `Autocomplete.java`, `GrammarModel.java`, `SyntaxHighlighter.java`, `SmartIndent.java` | The editor app |
+| `src/Main.java`, `Theme.java`, `CodeEditorPane.java`, `LineGutter.java`, `ExplorerPanel.java`, `ExampleCatalog.java`, `ExamplesDialog.java`, `Autocomplete.java`, `GrammarModel.java`, `SyntaxHighlighter.java`, `SmartIndent.java` | The editor app |
 | `src/HeadlessRun.java`, `RunTests.java`, `Benchmark.java` | Command-line runner, tests, speed test |
 | `examples/` | Sample programs with expected output: the course handout, `demo-*` (features), `algo-*` (algorithms), `error-*` (error messages) |
 

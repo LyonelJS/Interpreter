@@ -37,6 +37,9 @@ public class Main extends JFrame {
     private JLabel engineStatusLabel;
     private final JComponent engineSwitch;
     private final Theme.Dot statusDot;
+    private final Theme.FlatButton grammarFileButton;
+    private final Theme.Segment handParserSegment, grammarParserSegment;
+    private JLabel parserStatusLabel;
     private final ExplorerPanel explorer;
     private final JPanel bottomCards;
     private final Theme.Segment outputTab, problemsTab;
@@ -115,6 +118,23 @@ public class Main extends JFrame {
         });
         engineSwitch = Theme.segmentGroup(interpreterSegment, vmSegment);
 
+        // The parser choice: hand-written recursive descent, or the table-driven parser that
+        // reads its syntax from a grammar file when the program runs.
+        handParserSegment = new Theme.Segment("Hand-written");
+        grammarParserSegment = new Theme.Segment("From grammar");
+        handParserSegment.setToolTipText("Recursive-descent parser written in Java (GrammarParser), one method per rule");
+        grammarParserSegment.setToolTipText("Table-driven LL(1) parser: reads the grammar file, builds the parse table, parses with a stack");
+        ButtonGroup parsers = new ButtonGroup();
+        parsers.add(handParserSegment);
+        parsers.add(grammarParserSegment);
+        handParserSegment.setSelected(true);
+        handParserSegment.addActionListener(e -> setParserMode(false));
+        grammarParserSegment.addActionListener(e -> setParserMode(true));
+        JComponent parserSwitch = Theme.segmentGroup(handParserSegment, grammarParserSegment);
+        grammarFileButton = new Theme.FlatButton("DSL.ebnf", Theme.Glyph.FILE, Theme.Kind.GHOST);
+        grammarFileButton.setToolTipText("Choose the grammar file the grammar-driven parser reads");
+        grammarFileButton.addActionListener(e -> chooseGrammarFile());
+
         // Kept for the quick list of examples (and older scripts); the sidebar is the main way in.
         examplesCombo = new JComboBox<>();
         examplesCombo.addItem("— Load example —");
@@ -148,6 +168,13 @@ public class Main extends JFrame {
 
         JPanel actions = new JPanel(new FlowLayout(FlowLayout.RIGHT, 8, 0));
         actions.setOpaque(false);
+        JLabel parserLabel = new JLabel("Parser");
+        parserLabel.setFont(Theme.ui(Font.PLAIN, 12f));
+        parserLabel.setForeground(Theme.MUTED);
+        actions.add(parserLabel);
+        actions.add(parserSwitch);
+        actions.add(grammarFileButton);
+        actions.add(Box.createHorizontalStrut(10));
         JLabel runWith = new JLabel("Run with");
         runWith.setFont(Theme.ui(Font.PLAIN, 12f));
         runWith.setForeground(Theme.MUTED);
@@ -403,7 +430,8 @@ public class Main extends JFrame {
         caretLabel = new JLabel("Ln 1, Col 1");
         engineStatusLabel = new JLabel("Interpreter");
         JLabel javaLabel = new JLabel("Java " + Runtime.version().feature());
-        JLabel grammarLabel = new JLabel("Grammar: LL(1)");
+        JLabel grammarLabel = new JLabel("Parser: hand-written");
+        parserStatusLabel = grammarLabel;
         for (JLabel l : new JLabel[]{caretLabel, engineStatusLabel, javaLabel, grammarLabel}) {
             l.setFont(Theme.ui(Font.PLAIN, 12f));
             l.setForeground(Theme.MUTED);
@@ -535,7 +563,8 @@ public class Main extends JFrame {
         @Override
         public Component getListCellRendererComponent(JList<? extends CompileError.Problem> list, CompileError.Problem p,
                                                       int index, boolean selected, boolean focus) {
-            line.setText(p.line() > 0 ? "Line " + p.line() : "Run time");
+            line.setText(p.line() > 0 ? "Line " + p.line()
+                    : p.message().startsWith("The grammar file") ? "Grammar" : "Run time");
             message.setText(p.message());
             setBackground(selected ? Theme.RAISED : Theme.PANEL);
             return this;
@@ -612,7 +641,15 @@ public class Main extends JFrame {
         try {
             ASTNode ast = Parser.parseSource(code);
             String tree = AstPrinter.print(ast);
-            consoleArea.setText("--- AST (grammar rule program → Block) ---\n" + tree);
+            if (Parser.useGrammarFile) {
+                GrammarDrivenParser.ParseNode cst = GrammarDrivenParser.parseTree(code);
+                consoleArea.setText("--- AST, built from the parse tree by AstBuilder ---\n" + tree
+                        + "\n--- Parse tree from the LL(1) table of " + GrammarDrivenParser.grammarFile().getFileName()
+                        + " (helper rules made from [ ], { } and ( ) are in [brackets]) ---\n"
+                        + GrammarDrivenParser.printTree(cst));
+            } else {
+                consoleArea.setText("--- AST (grammar rule program → Block) ---\n" + tree);
+            }
             consoleArea.setEditable(false);
             setStatus("Parse finished — see console", false);
         } catch (CompileError ex) {
@@ -669,6 +706,9 @@ public class Main extends JFrame {
             c.setEnabled(!busy);
         }
         stopButton.setEnabled(busy);
+        handParserSegment.setEnabled(!busy);
+        grammarParserSegment.setEnabled(!busy);
+        grammarFileButton.setEnabled(!busy);
     }
 
     /** Sends program output to the console in whole chunks, decoding UTF-8 correctly. */
@@ -747,8 +787,53 @@ public class Main extends JFrame {
         }
     }
 
+    /** Switches between the hand-written parser and the one that reads the grammar file. */
+    private void setParserMode(boolean fromGrammar) {
+        Parser.useGrammarFile = fromGrammar;
+        (fromGrammar ? grammarParserSegment : handParserSegment).setSelected(true);
+        String file = GrammarDrivenParser.grammarFile().getFileName().toString();
+        grammarFileButton.setText(file);
+        if (!fromGrammar) {
+            SyntaxHighlighter.setKeywords(SyntaxHighlighter.DEFAULT_KEYWORDS);
+            parserStatusLabel.setText("Parser: hand-written");
+            setStatus("Parser: hand-written recursive descent", false);
+            return;
+        }
+        try {
+            GrammarAnalyzer g = GrammarDrivenParser.grammar();
+            java.util.Set<String> words = new java.util.LinkedHashSet<>();
+            for (String t : g.terminals()) {
+                String inner = t.startsWith("\"") ? t.substring(1, t.length() - 1) : "";
+                if (!inner.isEmpty() && Character.isLetter(inner.charAt(0))) {
+                    words.add(inner);
+                }
+            }
+            SyntaxHighlighter.setKeywords(words);
+            parserStatusLabel.setText("Parser: " + file + " (LL(1) table)");
+            setStatus("Parser reads " + file + ": " + g.productions().size() + " productions, "
+                    + g.filledCells() + " table cells, " + words.size() + " keywords", false);
+            showProblems(List.of());
+        } catch (CompileError ex) {
+            parserStatusLabel.setText("Parser: " + file + " (not usable)");
+            consoleArea.setText(ex.getMessage() + "\n");
+            showProblems(ex.problems());
+            showBottom("problems");
+            setStatus("This grammar can't drive the parser — see Problems", true);
+        }
+    }
+
+    private void chooseGrammarFile() {
+        JFileChooser chooser = new JFileChooser(GrammarDrivenParser.grammarFile().toAbsolutePath().getParent().toFile());
+        chooser.setDialogTitle("Grammar file for the grammar-driven parser");
+        chooser.setFileFilter(new FileNameExtensionFilter("EBNF grammar (*.ebnf)", "ebnf"));
+        if (chooser.showOpenDialog(this) == JFileChooser.APPROVE_OPTION) {
+            GrammarDrivenParser.setGrammarFile(chooser.getSelectedFile().toPath());
+            setParserMode(true);
+        }
+    }
+
     private void showGrammarWindow() {
-        Path file = GrammarAnalyzer.locateGrammar();
+        Path file = GrammarDrivenParser.grammarFile();
         try {
             GrammarAnalyzer analyzer = GrammarAnalyzer.analyzeFile(file);
             new GrammarWindow(analyzer, file).setVisible(true);

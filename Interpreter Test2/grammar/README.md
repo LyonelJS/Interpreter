@@ -40,6 +40,41 @@ Each rule is one method of `src/GrammarParser.java` with the same name in camelC
 | `postfix`, `suffix`, `subscript` | `postfix()`, `subscript()` |
 | `primary`, `arguments`, `list_literal` | `primary()`, `arguments()` / `callOrNew()`, `listLiteral()` |
 
+## The parser that reads this file
+
+`src/GrammarDrivenParser.java` does not have the grammar written in Java. Each time a program
+is parsed it checks whether this file changed, and if so:
+
+1. `GrammarAnalyzer` converts the EBNF to BNF (`[ x ]`, `{ x }` and `( a | b )` become helper
+   rules such as `term_rep1`), computes FIRST and FOLLOW and fills the LL(1) table.
+   A grammar with a conflict or left recursion is refused, naming the conflict.
+2. Tokens are matched to terminals. Every quoted word in the grammar is a keyword; a word the
+   lexer treats as a keyword but the grammar does not use is an ordinary name.
+3. The LL(1) driver: a stack starts with `program`. A terminal on top must equal the current
+   token. A non-terminal on top is replaced by the production in table cell
+   [non-terminal, current token] (its symbols are pushed right to left). An empty cell is a
+   syntax error: the parser reports it, skips to the end of the line, pops the stack back to
+   the nearest `statement_list` and continues.
+4. The result is a parse tree. `src/AstBuilder.java` turns it into the syntax tree, rule by rule
+   (the semantic actions), and does the symbol-table checks.
+
+`AstBuilder` finds the parts of a rule by kind (an expression, a block, a name), never by
+position, and ignores keywords and punctuation. So these changes need **no Java change**:
+
+| Change in the grammar | Example |
+|-----------------------|---------|
+| Rename keywords | `variants/indonesian.ebnf`: `jika`, `selama`, `untuk`, `fungsi`, `cetak`, `benar` … |
+| Add punctuation | `variants/python-style.ebnf`: `if x > 1 :` and `def f(a) :` |
+| Replace a token by keywords | `elif` instead of the `ELSE_IF` token |
+| Reorder or wrap rules | a new rule that wraps one other rule passes its value through |
+
+A rule with a **new meaning** (say a `repeat … until` loop) still needs a case in `AstBuilder`
+and support in the interpreter, as in any compiler: a grammar defines what programs look like,
+not what they do. `variants/not-ll1.ebnf` shows what happens to a grammar that is not LL(1).
+
+Both parsers produce the same syntax tree and the same error messages for every program in
+`examples/`; `RunTests` checks this.
+
 ## What the grammar cannot say: semantic checks
 
 A context-free grammar cannot express "a name must be defined", so the parser also keeps a

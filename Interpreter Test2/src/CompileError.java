@@ -13,7 +13,7 @@ public class CompileError extends RuntimeException {
     public record Problem(int line, String message) {
         @Override
         public String toString() {
-            return "Error at line " + line + ": " + message;
+            return line > 0 ? "Error at line " + line + ": " + message : "Error: " + message;
         }
     }
 

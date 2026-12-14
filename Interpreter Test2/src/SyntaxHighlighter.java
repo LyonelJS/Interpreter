@@ -11,9 +11,18 @@ import javax.swing.text.StyledDocument;
 
 public final class SyntaxHighlighter {
 
-    private static final Set<String> KEYWORDS = Set.of(
-            "print", "if", "else", "elseif", "class", "and", "or", "not", "return", "def",
+    public static final Set<String> DEFAULT_KEYWORDS = Set.of(
+            "print", "if", "else", "elseif", "class", "and", "or", "not", "return", "def", "function",
             "true", "false", "for", "while", "in");
+
+    /** The words coloured as keywords; follows the grammar file when the grammar-driven parser is on. */
+    private static volatile Set<String> KEYWORDS = DEFAULT_KEYWORDS;
+    private static final java.util.List<Runnable> REFRESH = new java.util.concurrent.CopyOnWriteArrayList<>();
+
+    public static void setKeywords(Set<String> keywords) {
+        KEYWORDS = Set.copyOf(keywords);
+        SwingUtilities.invokeLater(() -> REFRESH.forEach(Runnable::run));
+    }
 
     public record Palette(Color plain, Color keyword, Color string, Color comment, Color number) {}
 
@@ -51,6 +60,7 @@ public final class SyntaxHighlighter {
             }
         });
 
+        REFRESH.add(() -> apply(editor, doc, plain, keyword, string, comment, number));
         SwingUtilities.invokeLater(
                 () -> apply(editor, doc, plain, keyword, string, comment, number));
     }

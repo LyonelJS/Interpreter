@@ -39,10 +39,26 @@ public class RunTests {
                     .sorted()
                     .forEach(p -> {
                         for (HeadlessRun.Engine engine : HeadlessRun.Engine.values()) {
-                            results.add(runOne(p, engine));
+                            results.add(runOne(p, engine, null));
                         }
+                        // The same program through the parser that reads grammar/DSL.ebnf.
+                        results.add(runOne(p, HeadlessRun.Engine.INTERPRETER, GrammarAnalyzer.locateGrammar()));
                     });
         }
+        // Other grammars, each with its own program: grammar/variants/x.ebnf runs x.dsl.
+        Path variants = GrammarAnalyzer.locateGrammar().resolveSibling("variants");
+        if (Files.isDirectory(variants)) {
+            try (Stream<Path> paths = Files.list(variants)) {
+                paths.filter(p -> p.toString().endsWith(".dsl")).sorted().forEach(p -> {
+                    Path grammar = Path.of(p.toString().replace(".dsl", ".ebnf"));
+                    for (HeadlessRun.Engine engine : HeadlessRun.Engine.values()) {
+                        results.add(runOne(p, engine, grammar));
+                    }
+                });
+            }
+        }
+        Parser.useGrammarFile = false;
+        GrammarDrivenParser.setGrammarFile(null);
         // The grammar file itself must stay LL(1).
         try {
             GrammarAnalyzer grammar = GrammarAnalyzer.analyzeFile(GrammarAnalyzer.locateGrammar());
@@ -67,9 +83,12 @@ public class RunTests {
         }
     }
 
-    private static Result runOne(Path dslFile, HeadlessRun.Engine engine) {
-        String name = String.format("%-28s %s", dslFile.getFileName(),
-                engine == HeadlessRun.Engine.VM ? "[bytecode VM]" : "[interpreter]");
+    private static Result runOne(Path dslFile, HeadlessRun.Engine engine, Path grammarFile) {
+        String how = engine == HeadlessRun.Engine.VM ? "[bytecode VM" : "[interpreter";
+        how += grammarFile == null ? "]" : ", parser from " + grammarFile.getFileName() + "]";
+        String name = String.format("%-28s %s", dslFile.getFileName(), how);
+        Parser.useGrammarFile = grammarFile != null;
+        GrammarDrivenParser.setGrammarFile(grammarFile);
         try {
             Path expectedFile = Path.of(dslFile.toString().replace(".dsl", ".expected"));
             if (!Files.exists(expectedFile)) {
