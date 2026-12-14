@@ -1,0 +1,17 @@
+Number x is : 4
+[20, 30, 40]
+[10, 20, 30]
+[30, 40, 50]
+[10, 30, 50]
+[1, 2, 3, 4]
+[1, 3, 4]
+3
+4
+[1, 3]
+Initial list: [10, 20, 30, 40, 50]
+First element: 10
+Third element: 30
+Modified list: [10, 25, 30, 40, 50]
+Second element: 25
+Matrix: [[1, 2, 3], [4, 5, 6], [7, 8, 9]]
+Element at matrix[1][2]: 6

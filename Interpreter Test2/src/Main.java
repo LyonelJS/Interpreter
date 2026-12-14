@@ -889,7 +889,9 @@ public class Main extends JFrame {
     private void loadExampleByName(String fileName) {
         try {
             Path path = examplesDirectory().resolve(fileName);
-            String code = Files.readString(path, StandardCharsets.UTF_8);
+            // Windows line endings would shift the syntax colours, so the editor gets \n only.
+            String code = Files.readString(path, StandardCharsets.UTF_8).replace("\r\n", "\n");
+            useGrammarFor(fileName);
             codeEditor.setText(code);
             codeEditor.setCaretPosition(0);
             updateCaretLabel();
@@ -900,6 +902,29 @@ public class Main extends JFrame {
             setStatus("Loaded " + fileName, false);
         } catch (IOException ex) {
             setStatus("Could not load example: " + ex.getMessage(), true);
+        }
+    }
+
+    /**
+     * An example in a subfolder (examples/indonesian/...) is written for grammar/variants/indonesian.ebnf:
+     * switch the parser to that grammar. A standard example goes back to grammar/DSL.ebnf if another
+     * grammar was chosen, so it parses with either parser.
+     */
+    private void useGrammarFor(String fileName) {
+        int slash = fileName.indexOf('/');
+        if (slash > 0) {
+            String variant = fileName.substring(0, slash);
+            Path grammar = GrammarAnalyzer.locateGrammar().resolveSibling("variants").resolve(variant + ".ebnf");
+            if (Files.isRegularFile(grammar)) {
+                GrammarDrivenParser.setGrammarFile(grammar);
+                setParserMode(true);
+            }
+            return;
+        }
+        Path standard = GrammarAnalyzer.locateGrammar().toAbsolutePath().normalize();
+        if (!GrammarDrivenParser.grammarFile().toAbsolutePath().normalize().equals(standard)) {
+            GrammarDrivenParser.setGrammarFile(null);
+            setParserMode(Parser.useGrammarFile);
         }
     }
 
@@ -922,7 +947,7 @@ public class Main extends JFrame {
         }
         File file = chooser.getSelectedFile();
         try {
-            codeEditor.setText(Files.readString(file.toPath(), StandardCharsets.UTF_8));
+            codeEditor.setText(Files.readString(file.toPath(), StandardCharsets.UTF_8).replace("\r\n", "\n"));
             codeEditor.setCaretPosition(0);
             updateCaretLabel();
             currentFile = file;

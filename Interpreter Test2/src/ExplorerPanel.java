@@ -35,7 +35,7 @@ public class ExplorerPanel extends JPanel {
         add(header, BorderLayout.NORTH);
 
         List<ExampleCatalog.Example> examples = ExampleCatalog.read(examplesDir);
-        for (String group : ExampleCatalog.GROUP_ORDER) {
+        for (String group : ExampleCatalog.groups(examples)) {
             List<ExampleCatalog.Example> inGroup = examples.stream().filter(e -> e.group().equals(group)).toList();
             if (!inGroup.isEmpty()) {
                 model.addElement(group);

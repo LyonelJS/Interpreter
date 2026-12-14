@@ -1,0 +1,6 @@
+Loop version:
+  found 42 at index 5 after 3 steps
+  5 is not in the list
+Recursive version:
+  index of 63: 7
+  index of 3: 0

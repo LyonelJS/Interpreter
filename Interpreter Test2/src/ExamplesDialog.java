@@ -46,7 +46,7 @@ public class ExamplesDialog extends JDialog {
 
         List<ExampleCatalog.Example> examples = ExampleCatalog.read(examplesDir);
         DefaultListModel<Object> model = new DefaultListModel<>();
-        for (String group : ExampleCatalog.GROUP_ORDER) {
+        for (String group : ExampleCatalog.groups(examples)) {
             List<ExampleCatalog.Example> inGroup = examples.stream().filter(e -> e.group().equals(group)).toList();
             if (inGroup.isEmpty()) {
                 continue;

@@ -1,0 +1,6 @@
+Grocery List App
+Choose an action (1: add, 2: show, 3: remove, 4: exit): Enter the item to add: Added item: apple
+Choose an action (1: add, 2: show, 3: remove, 4: exit): Your grocery list: 
+1. apple
+Choose an action (1: add, 2: show, 3: remove, 4: exit): Enter the item to remove: Removed item: apple
+Choose an action (1: add, 2: show, 3: remove, 4: exit): Goodbye!

@@ -1,0 +1,8 @@
+7 errors found:
+Error at line 8: Function 'sqaure' is not defined. Did you mean 'square'?
+Error at line 9: Expected ')' to close '(' but found the end of the line.
+Error at line 12: Expected a value or expression but found the end of the line.
+Error at line 13: 'square' expects 1 argument but got 2.
+Error at line 14: 'return' can only be used inside a function.
+Error at line 15: Unexpected character: $
+Error at line 16: the name 'lainnya' without a matching 'if'.
